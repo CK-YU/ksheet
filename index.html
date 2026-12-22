@@ -20,7 +20,7 @@
       <div>
         <div class="brand-title">
           <span>Ksheet 测量工具箱</span>
-          <span class="brand-ver">PRO v1.1</span>
+          <span class="brand-ver">PRO v1.2</span>
         </div>
         <div class="brand-sub" id="convBadgeSub">X(Easting) · Y(Northing) · Z(Reduced Level)</div>
       </div>
@@ -31,6 +31,11 @@
       <button class="icon-btn" id="themeToggleBtn" title="切换深色科技/浅色工程模式" aria-label="切换主题">☀</button>
     </div>
   </header>
+
+  <div class="update-banner hidden" id="swUpdateBanner" role="status">
+    <span>发现 Ksheet 新版本，刷新即可启用最新功能</span>
+    <button class="btn btn-primary btn-sm" id="swApplyUpdateBtn">立即更新</button>
+  </div>
 
   <main class="app-main">
     <!-- ==================== TAB 1: NE -> OS (Inverse Bearing) ==================== -->
@@ -160,7 +165,10 @@
           <div class="card">
             <div class="card-title-row">
               <div class="card-title">最近计算记录</div>
-              <button class="btn btn-sm btn-danger" id="clearHistoryBtn">清空</button>
+              <div style="display:flex; gap:5px;">
+                <button class="btn btn-sm" id="exportHistoryCsvBtn" title="导出计算记录为 CSV">导出 CSV</button>
+                <button class="btn btn-sm btn-danger" id="clearHistoryBtn">清空</button>
+              </div>
             </div>
             <div id="history-list"></div>
           </div>
@@ -171,9 +179,10 @@
             <div class="card-title-row">
               <div class="card-title">方位示意图（上北下南）</div>
               <div class="diag-toolbar">
+                <button class="diag-tool-btn active" data-toggle-nearby title="显示/隐藏站库中附近其他控制点">△ 站库点</button>
                 <button class="diag-tool-btn" data-zoom-canvas="ne-canvas" data-zoom="1.25" title="放大">＋</button>
                 <button class="diag-tool-btn" data-zoom-canvas="ne-canvas" data-zoom="0.8" title="缩小">－</button>
-                <button class="diag-tool-btn" data-reset-canvas="ne-canvas" title="重置视图 (也可双击画布)">Fit</button>
+                <button class="diag-tool-btn" data-reset-canvas="ne-canvas" title="重置视图 (也可双击或双指缩放)">Fit</button>
               </div>
             </div>
             <canvas class="diagram-canvas" id="ne-canvas"></canvas>
@@ -284,6 +293,7 @@
             <div class="card-title-row">
               <div class="card-title">放样示意图（上北下南）</div>
               <div class="diag-toolbar">
+                <button class="diag-tool-btn active" data-toggle-nearby title="显示/隐藏站库中附近其他控制点">△ 站库点</button>
                 <button class="diag-tool-btn" data-zoom-canvas="os-canvas" data-zoom="1.25">＋</button>
                 <button class="diag-tool-btn" data-zoom-canvas="os-canvas" data-zoom="0.8">－</button>
                 <button class="diag-tool-btn" data-reset-canvas="os-canvas">Fit</button>
@@ -386,6 +396,7 @@
             <div class="card-title-row">
               <div class="card-title">偏距示意图（上北下南）</div>
               <div class="diag-toolbar">
+                <button class="diag-tool-btn active" data-toggle-nearby title="显示/隐藏站库中附近其他控制点">△ 站库点</button>
                 <button class="diag-tool-btn" data-zoom-canvas="of-canvas" data-zoom="1.25">＋</button>
                 <button class="diag-tool-btn" data-zoom-canvas="of-canvas" data-zoom="0.8">－</button>
                 <button class="diag-tool-btn" data-reset-canvas="of-canvas">Fit</button>
@@ -398,31 +409,58 @@
       </div>
     </section>
 
-    <!-- ==================== TAB 4: Station Library & CSV Import ==================== -->
+    <!-- ==================== TAB 4: Station Library & CSV/TXT Import ==================== -->
     <section class="tab-panel" id="tab-stations">
       <div class="card">
         <div class="card-title-row">
-          <div class="card-title">已知站库管理（Excel VLOOKUP 数据源）</div>
+          <div class="card-title">已知站库管理（CSV / TXT / Excel）</div>
           <span style="font-size:12px; color:var(--text-muted);" id="stnCountLabel">共 0 站</span>
         </div>
 
-        <div class="btn-row" style="margin-top:0;">
+        <!-- Multi-Site / Project Switcher -->
+        <div class="project-bar">
+          <span class="project-bar-label">当前工地</span>
+          <select class="select-input project-select" id="projectSelect" aria-label="切换工地项目"></select>
+          <button class="btn btn-sm" id="addProjectBtn" title="新建工地项目">＋新工地</button>
+          <button class="btn btn-sm" id="renameProjectBtn" title="重命名当前工地">改名</button>
+          <button class="btn btn-sm btn-danger" id="deleteProjectBtn" title="删除当前工地">删</button>
+        </div>
+
+        <!-- Delimiter Selector for CSV / TXT Import -->
+        <div class="delim-bar">
+          <span class="delim-bar-label">导入分隔符</span>
+          <div class="seg-group" id="importDelimGroup" role="radiogroup" aria-label="导入分隔符">
+            <button type="button" class="seg-btn active" data-delim="auto">自动识别</button>
+            <button type="button" class="seg-btn" data-delim=",">逗号 (,)</button>
+            <button type="button" class="seg-btn" data-delim="tab">Tab 制表符</button>
+          </div>
+        </div>
+
+        <div class="btn-row" style="margin-top:8px;">
           <label class="btn btn-primary btn-grow" style="cursor:pointer;">
-            📂 导入 CSV
-            <input type="file" id="csvFileInput" accept=".csv,.txt,.tsv" class="hidden" />
+            📂 导入 CSV / TXT
+            <input type="file" id="csvFileInput" accept=".csv,.txt,.tsv,text/csv,text/plain" class="hidden" />
           </label>
-          <button class="btn btn-accent btn-grow" id="togglePasteImportBtn">📋 Excel 粘贴</button>
+          <button class="btn btn-accent btn-grow" id="togglePasteImportBtn">📋 Excel / TXT 粘贴</button>
           <button class="btn" id="openAddStationBtn">＋ 新增</button>
         </div>
         <div class="btn-row">
-          <button class="btn btn-sm btn-grow" id="exportCsvBtn">导出 CSV 备份</button>
-          <button class="btn btn-sm btn-grow" id="downloadTemplateBtn">下载 CSV 模板</button>
+          <button class="btn btn-sm btn-grow" id="exportCsvBtn">导出 CSV</button>
+          <button class="btn btn-sm btn-grow" id="exportTxtBtn">导出 TXT(Tab)</button>
+          <button class="btn btn-sm btn-grow" id="downloadTemplateBtn">下载模板</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-sm btn-grow" id="exportBackupJsonBtn">📦 整库 JSON 备份</button>
+          <label class="btn btn-sm btn-grow" style="cursor:pointer;">
+            📥 恢复 JSON 备份
+            <input type="file" id="importBackupJsonInput" accept=".json,application/json" class="hidden" />
+          </label>
         </div>
 
-        <!-- Paste from Excel Panel -->
+        <!-- Paste from Excel / TXT Panel -->
         <div id="pasteImportPanel" class="hidden" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
           <div class="field-group">
-            <label>直接从 Excel 复制多行粘贴到这里（支持逗号或 Tab 分隔，可带表头）</label>
+            <label>直接从 Excel 或 TXT 文本复制多行粘贴到这里（可在上方选择「逗号」或「Tab」分隔符）</label>
             <textarea class="textarea-input mono" id="pasteCsvArea" placeholder="Station	X(Easting)	Y(Northing)	Z(Reduced Level)	Note
 1.000	843167.058	832276.672	8.360	A点
 2.000	843142.897	832272.965	7.860	B点"></textarea>
@@ -435,6 +473,14 @@
 
         <!-- Import Preview Panel -->
         <div id="importPreviewPanel" class="hidden" style="margin-top:12px; padding-top:10px; border-top:1.5px solid var(--accent);">
+          <div class="preview-delim-row">
+            <span class="delim-bar-label">实时切换分隔符</span>
+            <div class="seg-group" id="previewDelimGroup">
+              <button type="button" class="seg-btn active" data-delim="auto">自动</button>
+              <button type="button" class="seg-btn" data-delim=",">逗号 (,)</button>
+              <button type="button" class="seg-btn" data-delim="tab">Tab</button>
+            </div>
+          </div>
           <div class="notice info" id="importSummaryText"></div>
           <div id="importErrorsBox"></div>
           <div class="preview-table-wrap">
@@ -459,7 +505,7 @@
             </label>
             <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
               <input type="radio" name="importMode" value="replace" />
-              全部替换（清空旧站库）
+              全部替换（清空当前工地）
             </label>
           </div>
           <div class="btn-row">
@@ -480,6 +526,9 @@
     <section class="tab-panel" id="tab-more">
       <div class="pill-nav" id="morePillNav">
         <button class="active" data-target="more-angle">角度转换</button>
+        <button data-target="more-batch">批量计算</button>
+        <button data-target="more-arc">圆曲线放样</button>
+        <button data-target="more-resection">后方交会</button>
         <button data-target="more-area">多边形面积</button>
         <button data-target="more-inter">两线交点</button>
         <button data-target="more-grade">坡度高程</button>
@@ -527,6 +576,65 @@
         </div>
       </div>
 
+      <!-- Batch Calculator -->
+      <div class="card more-section" id="more-batch">
+        <div class="card-title-row">
+          <div class="card-title">批量计算表（自动查站库 · 支持逗号 / Tab）</div>
+          <div class="seg-group" id="batchModeGroup">
+            <button type="button" class="seg-btn active" data-bmode="ne2os">批量 NE→OS</button>
+            <button type="button" class="seg-btn" data-bmode="os2ne">批量 OS→NE</button>
+          </div>
+        </div>
+        <div class="field-group">
+          <label id="batchInputHint">每行输入：起点站名, 终点站名（逗号或 Tab 分隔）</label>
+          <textarea class="textarea-input mono" id="batchInputArea" placeholder="1.000, 2.000&#10;1.000, 3.000&#10;2.000, CP-01">1.000, 2.000
+1.000, 3.000
+2.000, CP-01</textarea>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-primary btn-grow" id="runBatchCalcBtn">执行批量计算</button>
+          <button class="btn btn-sm" id="exportBatchCsvBtn">导出结果 CSV</button>
+        </div>
+        <div id="batchResultBox" style="margin-top:10px;"></div>
+      </div>
+
+      <!-- Circular Arc Offset -->
+      <div class="card more-section" id="more-arc">
+        <div class="card-title" style="margin-bottom:8px;">圆曲线放样（弧线桩距 / 径向偏距）</div>
+        <p style="font-size:12px; color:var(--text-muted); margin:0 0 8px;">输入站库中的弧起点 A、终点 B、圆半径 R、转向及测点 P，自动计算弧长桩距与左负右正偏距。</p>
+        <div class="row-3">
+          <div class="field-group"><label>弧起点 A</label><input class="text-input mono" id="arc-a" value="1.000" placeholder="站名" /></div>
+          <div class="field-group"><label>弧终点 B</label><input class="text-input mono" id="arc-b" value="2.000" placeholder="站名" /></div>
+          <div class="field-group"><label>测点 P</label><input class="text-input mono" id="arc-p" value="3.000" placeholder="站名" /></div>
+        </div>
+        <div class="row-2">
+          <div class="field-group"><label>圆曲线半径 R (m)</label><input class="text-input mono" id="arc-r" inputmode="decimal" value="50.000" /></div>
+          <div class="field-group">
+            <label>曲线转向（A → B）</label>
+            <select class="select-input" id="arc-dir">
+              <option value="R" selected>右偏（顺时针）</option>
+              <option value="L">左偏（逆时针）</option>
+            </select>
+          </div>
+        </div>
+        <button class="btn btn-primary" id="calcArcBtn" style="width:100%;">计算圆曲线桩距偏距</button>
+        <div id="arc-result" style="margin-top:10px;"></div>
+      </div>
+
+      <!-- Free Station / Resection -->
+      <div class="card more-section" id="more-resection">
+        <div class="card-title" style="margin-bottom:8px;">自由设站 / 双点测距后方交会</div>
+        <p style="font-size:12px; color:var(--text-muted); margin:0 0 8px;">输入两个已知控制点 A、B 及测站 P 到 A、B 的水平距离，自动解算左右两解坐标并可一键存入站库。</p>
+        <div class="row-2">
+          <div class="field-group"><label>已知点 A（站名）</label><input class="text-input mono" id="res-a" value="1.000" placeholder="如 1.000" /></div>
+          <div class="field-group"><label>已知点 B（站名）</label><input class="text-input mono" id="res-b" value="2.000" placeholder="如 2.000" /></div>
+          <div class="field-group"><label>测站到 A 平距 HD_A (m)</label><input class="text-input mono" id="res-da" inputmode="decimal" value="20.000" /></div>
+          <div class="field-group"><label>测站到 B 平距 HD_B (m)</label><input class="text-input mono" id="res-db" inputmode="decimal" value="20.000" /></div>
+        </div>
+        <button class="btn btn-primary" id="calcResectionBtn" style="width:100%;">计算测站坐标</button>
+        <div id="resection-result" style="margin-top:10px;"></div>
+      </div>
+
       <!-- Area Tool -->
       <div class="more-section" id="more-area">
         <div class="split-layout">
@@ -557,6 +665,7 @@
               <div class="card-title-row">
                 <div class="card-title">多边形示意图</div>
                 <div class="diag-toolbar">
+                  <button class="diag-tool-btn active" data-toggle-nearby title="显示/隐藏站库中附近其他控制点">△ 站库点</button>
                   <button class="diag-tool-btn" data-zoom-canvas="area-canvas" data-zoom="1.25">＋</button>
                   <button class="diag-tool-btn" data-zoom-canvas="area-canvas" data-zoom="0.8">－</button>
                   <button class="diag-tool-btn" data-reset-canvas="area-canvas">Fit</button>
@@ -645,10 +754,10 @@
           </div>
         </div>
         <div class="notice info">
-          数据完全保存在你手机/电脑浏览器本地，不上传任何服务器，断网也能正常使用。换设备前记得在「站库」里点击「导出 CSV 备份」。
+          数据完全保存在你手机/电脑浏览器本地，不上传任何服务器，断网也能正常使用。换设备前可在「站库」中点击「整库 JSON 备份」或导出 CSV/TXT。
         </div>
         <div class="btn-row" style="margin-top:12px;">
-          <button class="btn btn-danger btn-sm" id="resetDemoStationsBtn">恢复示例站库（含 1.000 / 2.000）</button>
+          <button class="btn btn-danger btn-sm" id="resetDemoStationsBtn">恢复当前工地为示例站库（含 1.000 / 2.000）</button>
         </div>
       </div>
     </section>
@@ -670,7 +779,7 @@
     </button>
     <button class="nav-btn" data-tab="stations">
       <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
-      <span>站库/CSV</span>
+      <span>站库/导入</span>
     </button>
     <button class="nav-btn" data-tab="more">
       <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>

@@ -457,6 +457,160 @@
     return convention === 'NE' ? { x: n, y: e } : { x: e, y: n };
   }
 
+  /**
+   * Circular Arc Chainage & Radial Offset (Left negative, Right positive)
+   * @param {{e:number,n:number,z?:number|null}} a Arc start point
+   * @param {{e:number,n:number,z?:number|null}} b Arc end point
+   * @param {number} radius Circle radius (m), must be >= chord/2
+   * @param {'R'|'L'} turnDir Curve turn direction from A to B ('R'=clockwise/right, 'L'=CCW/left)
+   * @param {{e:number,n:number,z?:number|null}} p Measured point P
+   */
+  function calcArcOffset(a, b, radius, turnDir, p) {
+    if (!a || !b || !p || !isFiniteNum(a.e) || !isFiniteNum(a.n) || !isFiniteNum(b.e) || !isFiniteNum(b.n) || !isFiniteNum(p.e) || !isFiniteNum(p.n)) {
+      return { valid: false, error: '请输入有效的弧起点 A、终点 B 和测点 P 坐标' };
+    }
+    if (!isFiniteNum(radius) || radius <= 0) {
+      return { valid: false, error: '圆曲线半径 R 必须大于 0' };
+    }
+    const dir = turnDir === 'L' ? 'L' : 'R';
+    const dE = b.e - a.e;
+    const dN = b.n - a.n;
+    const chord = Math.hypot(dE, dN);
+    if (chord < 1e-6) {
+      return { valid: false, error: '弧起点 A 与终点 B 重合，无法确定圆曲线' };
+    }
+    if (chord > 2 * radius + 1e-6) {
+      return { valid: false, error: `A→B 弦长 (${chord.toFixed(3)} m) 大于圆直径 2R (${(2 * radius).toFixed(3)} m)` };
+    }
+
+    const midE = (a.e + b.e) / 2;
+    const midN = (a.n + b.n) / 2;
+    // Right unit normal to A->B vector (dE, dN) is (dN/c, -dE/c)
+    const rE = dN / chord;
+    const rN = -dE / chord;
+    const h = Math.sqrt(Math.max(0, radius * radius - (chord / 2) * (chord / 2)));
+    const sign = dir === 'R' ? 1 : -1;
+    const center = {
+      e: midE + sign * h * rE,
+      n: midN + sign * h * rN
+    };
+
+    const azA = normalizeDeg(radToDeg(Math.atan2(a.e - center.e, a.n - center.n)));
+    const azB = normalizeDeg(radToDeg(Math.atan2(b.e - center.e, b.n - center.n)));
+    const distP = Math.hypot(p.e - center.e, p.n - center.n);
+    if (distP < 1e-9) {
+      return { valid: false, error: '测点 P 与圆心重合，无法唯一确定弧上投影点' };
+    }
+    const azP = normalizeDeg(radToDeg(Math.atan2(p.e - center.e, p.n - center.n)));
+
+    const centralAngleDeg = dir === 'R' ? normalizeDeg(azB - azA) : normalizeDeg(azA - azB);
+    const arcLen = radius * degToRad(centralAngleDeg);
+
+    // Map angular sweep from A to P so points slightly before A yield negative chainage
+    let sweepAP = dir === 'R' ? normalizeDeg(azP - azA) : normalizeDeg(azA - azP);
+    if (sweepAP > centralAngleDeg + (360 - centralAngleDeg) / 2) {
+      sweepAP -= 360;
+    }
+    const chainage = radius * degToRad(sweepAP);
+    const remainToB = arcLen - chainage;
+
+    // Right turn: center is on right side -> inside arc (distP < R) is right (+), outside is left (-)
+    // Left turn: center is on left side -> inside arc (distP < R) is left (-), outside is right (+)
+    const offset = dir === 'R' ? radius - distP : distP - radius;
+    const side = Math.abs(offset) < 1e-4 ? 'on' : offset > 0 ? 'right' : 'left';
+
+    const foot = {
+      e: center.e + radius * ((p.e - center.e) / distP),
+      n: center.n + radius * ((p.n - center.n) / distP)
+    };
+    const tangentBearing = dir === 'R' ? normalizeDeg(azP + 90) : normalizeDeg(azP - 90);
+
+    let designZ = null;
+    let dZvsDesign = null;
+    if (isFiniteNum(a.z) && isFiniteNum(b.z) && arcLen > 1e-9) {
+      designZ = a.z + (chainage / arcLen) * (b.z - a.z);
+      if (isFiniteNum(p.z)) {
+        dZvsDesign = p.z - designZ;
+      }
+    }
+
+    return {
+      valid: true,
+      turnDir: dir,
+      radius,
+      chord,
+      center,
+      centralAngleDeg,
+      arcLen,
+      chainage,
+      remainToB,
+      offset,
+      side,
+      foot,
+      tangentBearing,
+      designZ,
+      dZvsDesign
+    };
+  }
+
+  /**
+   * Free Station / Distance-Distance Resection from two known control points A and B.
+   * Returns both Right-side and Left-side solutions relative to directed baseline A -> B.
+   */
+  function calcResectionDist(a, b, distA, distB) {
+    if (!a || !b || !isFiniteNum(a.e) || !isFiniteNum(a.n) || !isFiniteNum(b.e) || !isFiniteNum(b.n)) {
+      return { valid: false, error: '请输入有效的已知点 A 和 B 坐标' };
+    }
+    if (!isFiniteNum(distA) || !isFiniteNum(distB) || distA <= 0 || distB <= 0) {
+      return { valid: false, error: '测站到 A、B 的水平距离必须大于 0' };
+    }
+    const dE = b.e - a.e;
+    const dN = b.n - a.n;
+    const d = Math.hypot(dE, dN);
+    if (d < 1e-6) {
+      return { valid: false, error: '已知点 A 与 B 重合，无法交会' };
+    }
+    if (distA + distB < d - 1e-4) {
+      return { valid: false, error: `两距离之和 (${(distA + distB).toFixed(3)} m) 小于 A-B 基线长 (${d.toFixed(3)} m)，无解` };
+    }
+    if (Math.abs(distA - distB) > d + 1e-4) {
+      return { valid: false, error: `两距离之差 (${Math.abs(distA - distB).toFixed(3)} m) 大于 A-B 基线长 (${d.toFixed(3)} m)，无解` };
+    }
+
+    const uE = dE / d;
+    const uN = dN / d;
+    const rE = uN;
+    const rN = -uE;
+
+    const x = (d * d + distA * distA - distB * distB) / (2 * d);
+    const hSq = distA * distA - x * x;
+    const h = Math.sqrt(Math.max(0, hSq));
+
+    const makeSol = (sideSign) => {
+      const pt = {
+        e: a.e + x * uE + sideSign * h * rE,
+        n: a.n + x * uN + sideSign * h * rN,
+        z: null
+      };
+      const brgToA = normalizeDeg(radToDeg(Math.atan2(a.e - pt.e, a.n - pt.n)));
+      const brgToB = normalizeDeg(radToDeg(Math.atan2(b.e - pt.e, b.n - pt.n)));
+      return { point: pt, brgToA, brgToB };
+    };
+
+    const cosGamma = Math.max(-1, Math.min(1, (distA * distA + distB * distB - d * d) / (2 * distA * distB)));
+    const intersectionAngleDeg = radToDeg(Math.acos(cosGamma));
+    const weakGeometry = intersectionAngleDeg < 30 || intersectionAngleDeg > 150;
+
+    return {
+      valid: true,
+      baseLen: d,
+      intersectionAngleDeg,
+      weakGeometry,
+      right: makeSol(1),
+      left: makeSol(-1)
+    };
+  }
+
   global.SurveyMath = {
     normalizeDeg,
     degToRad,
@@ -467,6 +621,8 @@
     calcNEtoOS,
     calcOStoNE,
     calcLineOffset,
+    calcArcOffset,
+    calcResectionDist,
     calcPolygonArea,
     calcLineIntersection,
     calcGradeInterp,

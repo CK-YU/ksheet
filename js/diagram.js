@@ -12,20 +12,47 @@
 
   const viewStates = new WeakMap();
   const renderers = new WeakMap();
+  let overlayStations = [];
+  let overlayEnabled = true;
+
+  function setOverlayStations(list, enabled) {
+    if (Array.isArray(list)) overlayStations = list;
+    if (typeof enabled === 'boolean') overlayEnabled = enabled;
+  }
 
   function getState(canvas) {
     let st = viewStates.get(canvas);
     if (!st) {
-      st = { zoom: 1, panX: 0, panY: 0, dragging: false, lastX: 0, lastY: 0, bound: false };
+      st = {
+        zoom: 1,
+        panX: 0,
+        panY: 0,
+        pointers: new Map(),
+        lastPinchDist: 0,
+        lastPinchMid: null,
+        bound: false
+      };
       viewStates.set(canvas, st);
     }
     return st;
+  }
+
+  function getPinchMetrics(pointers) {
+    const pts = Array.from(pointers.values());
+    const p1 = pts[0];
+    const p2 = pts[1];
+    return {
+      dist: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+      midX: (p1.x + p2.x) / 2,
+      midY: (p1.y + p2.y) / 2
+    };
   }
 
   function bindInteraction(canvas) {
     const st = getState(canvas);
     if (st.bound) return;
     st.bound = true;
+    canvas.style.touchAction = 'none';
 
     canvas.addEventListener('wheel', (e) => {
       e.preventDefault();
@@ -37,28 +64,60 @@
     }, { passive: false });
 
     canvas.addEventListener('pointerdown', (e) => {
-      st.dragging = true;
-      st.lastX = e.clientX;
-      st.lastY = e.clientY;
+      st.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (st.pointers.size === 2) {
+        const m = getPinchMetrics(st.pointers);
+        st.lastPinchDist = m.dist;
+        st.lastPinchMid = { x: m.midX, y: m.midY };
+      }
       try { canvas.setPointerCapture(e.pointerId); } catch {}
     });
 
     canvas.addEventListener('pointermove', (e) => {
-      if (!st.dragging) return;
-      st.panX += e.clientX - st.lastX;
-      st.panY += e.clientY - st.lastY;
-      st.lastX = e.clientX;
-      st.lastY = e.clientY;
-      redraw(canvas);
+      const prev = st.pointers.get(e.pointerId);
+      if (!prev) return;
+      const next = { x: e.clientX, y: e.clientY };
+
+      if (st.pointers.size === 1) {
+        st.panX += next.x - prev.x;
+        st.panY += next.y - prev.y;
+        st.pointers.set(e.pointerId, next);
+        redraw(canvas);
+      } else if (st.pointers.size >= 2) {
+        st.pointers.set(e.pointerId, next);
+        const m = getPinchMetrics(st.pointers);
+        const rect = canvas.getBoundingClientRect();
+        if (st.lastPinchMid) {
+          st.panX += m.midX - st.lastPinchMid.x;
+          st.panY += m.midY - st.lastPinchMid.y;
+        }
+        if (st.lastPinchDist > 8 && m.dist > 8) {
+          const factor = m.dist / st.lastPinchDist;
+          zoomAt(canvas, factor, m.midX - rect.left, m.midY - rect.top, rect.width, rect.height);
+        } else {
+          redraw(canvas);
+        }
+        st.lastPinchDist = m.dist;
+        st.lastPinchMid = { x: m.midX, y: m.midY };
+      }
     });
 
-    const endDrag = (e) => {
-      if (!st.dragging) return;
-      st.dragging = false;
+    const endPointer = (e) => {
+      if (!st.pointers.has(e.pointerId)) return;
+      st.pointers.delete(e.pointerId);
+      if (st.pointers.size < 2) {
+        st.lastPinchDist = 0;
+        st.lastPinchMid = null;
+      } else if (st.pointers.size === 2) {
+        const m = getPinchMetrics(st.pointers);
+        st.lastPinchDist = m.dist;
+        st.lastPinchMid = { x: m.midX, y: m.midY };
+      }
       try { canvas.releasePointerCapture(e.pointerId); } catch {}
     };
-    canvas.addEventListener('pointerup', endDrag);
-    canvas.addEventListener('pointercancel', endDrag);
+    canvas.addEventListener('pointerup', endPointer);
+    canvas.addEventListener('pointercancel', endPointer);
+    canvas.addEventListener('lostpointercapture', endPointer);
 
     canvas.addEventListener('dblclick', () => resetView(canvas));
   }
@@ -491,6 +550,49 @@
     ctx.restore();
   }
 
+  function drawNearbyStations(ctx, w, mapH, projInfo, excludePts, p) {
+    if (!overlayEnabled || !Array.isArray(overlayStations) || !overlayStations.length) return;
+    const isNearExcluded = (st) =>
+      excludePts.some((pt) => pt && Number.isFinite(pt.e) && Number.isFinite(pt.n) && Math.hypot(st.e - pt.e, st.n - pt.n) < 1e-3);
+
+    const visible = [];
+    for (const st of overlayStations) {
+      if (!Number.isFinite(st.e) || !Number.isFinite(st.n) || isNearExcluded(st)) continue;
+      const pt = projInfo.project(st);
+      if (pt.x >= 16 && pt.x <= w - 16 && pt.y >= 16 && pt.y <= mapH - 18) {
+        const distToCenter = Math.hypot(pt.x - w / 2, pt.y - mapH / 2);
+        visible.push({ name: st.name, x: pt.x, y: pt.y, distToCenter });
+      }
+    }
+    if (!visible.length) return;
+    visible.sort((a, b) => a.distToCenter - b.distToCenter);
+    const drawn = visible.slice(0, 40);
+
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, w, mapH);
+    ctx.clip();
+    ctx.strokeStyle = p.northRay;
+    ctx.fillStyle = p.axisText;
+    ctx.lineWidth = 1.15;
+    ctx.font = '10px ui-monospace, Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+
+    for (const item of drawn) {
+      // Hollow survey control triangle △
+      const r = 4;
+      ctx.beginPath();
+      ctx.moveTo(item.x, item.y - r);
+      ctx.lineTo(item.x + r * 0.88, item.y + r * 0.7);
+      ctx.lineTo(item.x - r * 0.88, item.y + r * 0.7);
+      ctx.closePath();
+      ctx.stroke();
+      ctx.fillText(String(item.name), item.x + 6, item.y);
+    }
+    ctx.restore();
+  }
+
   /**
    * Draw A >> B CAD vector diagram with compass ring, grid ticks, scale bar, elevation strip
    */
@@ -518,6 +620,7 @@
 
       const projInfo = makeProjector([a, b], w, mapH, st, 58);
       drawCoordGrid(ctx, w, h, mapH, projInfo, p);
+      drawNearbyStations(ctx, w, mapH, projInfo, [a, b], p);
 
       const pa = projInfo.project(a);
       const pb = projInfo.project(b);
@@ -617,6 +720,7 @@
 
       const projInfo = makeProjector([a, b, pPt, foot], w, h, st, 52);
       drawCoordGrid(ctx, w, h, h, projInfo, p);
+      drawNearbyStations(ctx, w, h, projInfo, [a, b, pPt], p);
 
       const pa = projInfo.project(a), pb = projInfo.project(b), pp = projInfo.project(pPt), pf = projInfo.project(foot);
 
@@ -689,6 +793,7 @@
 
       const projInfo = makeProjector(points, w, h, st, 48);
       drawCoordGrid(ctx, w, h, h, projInfo, p);
+      drawNearbyStations(ctx, w, h, projInfo, points, p);
       const ps = points.map(projInfo.project);
 
       ctx.save();
@@ -718,6 +823,7 @@
     drawVector,
     drawOffset,
     drawPolygon,
+    setOverlayStations,
     zoomBy,
     resetView
   };
