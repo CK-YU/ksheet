@@ -6,6 +6,7 @@
   'use strict';
 
   const STORAGE_KEY = 'ksheet_survey_stations_v1';
+  const PROJECTS_KEY = 'ksheet_survey_projects_v1';
   const HISTORY_KEY = 'ksheet_survey_history_v1';
   const SETTINGS_KEY = 'ksheet_survey_settings_v3';
   const PREV_SETTINGS_KEY = 'ksheet_survey_settings_v2';
@@ -24,7 +25,9 @@
     coordDecimals: 3,
     hdDecimals: 3,
     secDecimals: 0,
-    theme: 'dark' // 'dark' (instrument tech default) | 'light' (daylight engineering)
+    theme: 'dark', // 'dark' (instrument tech default) | 'light' (daylight engineering)
+    showNearbyStations: true,
+    importDelimiter: 'auto' // 'auto' | ',' | '\t'
   };
 
   function safeParse(raw, fallback) {
@@ -36,23 +39,151 @@
     }
   }
 
-  function loadStations() {
+  function cloneStations(list) {
+    return Array.isArray(list) ? list.map((s) => ({ ...s })) : [];
+  }
+
+  function makeProjectId() {
+    return `proj_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  }
+
+  function loadProjectStore() {
     try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (!raw) {
-        saveStations(DEFAULT_STATIONS);
-        return DEFAULT_STATIONS.map((s) => ({ ...s }));
+      const raw = localStorage.getItem(PROJECTS_KEY);
+      if (raw) {
+        const parsed = safeParse(raw, null);
+        if (parsed && Array.isArray(parsed.projects) && parsed.projects.length > 0) {
+          const validProjects = parsed.projects
+            .filter((p) => p && p.id && p.name)
+            .map((p) => ({
+              id: String(p.id),
+              name: String(p.name),
+              stations: cloneStations(p.stations),
+              updatedAt: Number(p.updatedAt) || Date.now()
+            }));
+          if (validProjects.length > 0) {
+            const activeId = validProjects.some((p) => p.id === parsed.activeId)
+              ? parsed.activeId
+              : validProjects[0].id;
+            return { activeId, projects: validProjects };
+          }
+        }
       }
-      const list = safeParse(raw, []);
-      return Array.isArray(list) ? list : [];
+      // Migrate legacy single-library storage seamlessly
+      const legacyRaw = localStorage.getItem(STORAGE_KEY);
+      const legacyStations = legacyRaw ? safeParse(legacyRaw, null) : null;
+      const initialStations = Array.isArray(legacyStations)
+        ? cloneStations(legacyStations)
+        : cloneStations(DEFAULT_STATIONS);
+      const store = {
+        activeId: 'default',
+        projects: [
+          {
+            id: 'default',
+            name: '默认工地',
+            stations: initialStations,
+            updatedAt: Date.now()
+          }
+        ]
+      };
+      saveProjectStore(store);
+      return store;
     } catch {
-      return DEFAULT_STATIONS.map((s) => ({ ...s }));
+      return {
+        activeId: 'default',
+        projects: [
+          {
+            id: 'default',
+            name: '默认工地',
+            stations: cloneStations(DEFAULT_STATIONS),
+            updatedAt: Date.now()
+          }
+        ]
+      };
     }
+  }
+
+  function getActiveProject(store) {
+    if (!store || !Array.isArray(store.projects) || store.projects.length === 0) return null;
+    return store.projects.find((p) => p.id === store.activeId) || store.projects[0];
+  }
+
+  function saveProjectStore(store) {
+    try {
+      localStorage.setItem(PROJECTS_KEY, JSON.stringify(store));
+      const active = getActiveProject(store);
+      if (active) {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(active.stations));
+      }
+    } catch (e) {
+      console.warn('Failed to save project store:', e);
+    }
+  }
+
+  function createProject(store, name, initialStations = []) {
+    const cleanName = String(name || '').trim();
+    if (!cleanName) return { ok: false, error: '请输入工地/项目名称' };
+    const id = makeProjectId();
+    const project = {
+      id,
+      name: cleanName,
+      stations: cloneStations(initialStations),
+      updatedAt: Date.now()
+    };
+    const nextStore = {
+      activeId: id,
+      projects: [...store.projects, project]
+    };
+    saveProjectStore(nextStore);
+    return { ok: true, store: nextStore, project };
+  }
+
+  function renameProject(store, id, newName) {
+    const cleanName = String(newName || '').trim();
+    if (!cleanName) return { ok: false, error: '项目名称不能为空' };
+    const nextProjects = store.projects.map((p) =>
+      p.id === id ? { ...p, name: cleanName, updatedAt: Date.now() } : p
+    );
+    const nextStore = { ...store, projects: nextProjects };
+    saveProjectStore(nextStore);
+    return { ok: true, store: nextStore };
+  }
+
+  function deleteProject(store, id) {
+    if (!store || store.projects.length <= 1) {
+      return { ok: false, error: '至少保留一个工地项目' };
+    }
+    const nextProjects = store.projects.filter((p) => p.id !== id);
+    const nextActiveId = store.activeId === id ? nextProjects[0].id : store.activeId;
+    const nextStore = { activeId: nextActiveId, projects: nextProjects };
+    saveProjectStore(nextStore);
+    return { ok: true, store: nextStore };
+  }
+
+  function switchProject(store, id) {
+    if (!store.projects.some((p) => p.id === id)) {
+      return { ok: false, error: '目标项目不存在' };
+    }
+    const nextStore = { ...store, activeId: id };
+    saveProjectStore(nextStore);
+    return { ok: true, store: nextStore };
+  }
+
+  function loadStations() {
+    const store = loadProjectStore();
+    const active = getActiveProject(store);
+    return active ? cloneStations(active.stations) : cloneStations(DEFAULT_STATIONS);
   }
 
   function saveStations(list) {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(list));
+      const store = loadProjectStore();
+      const nextProjects = store.projects.map((p) =>
+        p.id === store.activeId
+          ? { ...p, stations: cloneStations(list), updatedAt: Date.now() }
+          : p
+      );
+      saveProjectStore({ ...store, projects: nextProjects });
     } catch (e) {
       console.warn('Failed to save stations:', e);
     }
@@ -213,21 +344,48 @@
     return !Number.isFinite(c1) || !Number.isFinite(c2);
   }
 
+  function normalizeDelimiterOption(opt) {
+    if (!opt || opt === 'auto') return 'auto';
+    if (opt === '\t' || opt === 'tab' || opt === 'Tab' || opt === '\\t') return '\t';
+    if (opt === ',' || opt === 'comma') return ',';
+    if (opt === ';' || opt === 'semicolon') return ';';
+    return 'auto';
+  }
+
+  function delimiterDisplayName(delim) {
+    if (delim === '\t') return 'Tab 制表符';
+    if (delim === ',') return '逗号 (,)';
+    if (delim === ';') return '分号 (;)';
+    return String(delim);
+  }
+
   /**
-   * Parse CSV / Excel-pasted text into station records with validation report.
+   * Parse CSV / TXT / Excel-pasted text into station records with validation report.
+   * @param {string} text
+   * @param {Array} existingStations
+   * @param {'EN'|'NE'} convention
+   * @param {{ delimiter?: 'auto'|','|'\t'|'comma'|'tab' }} options
    */
-  function parseStationsText(text, existingStations = [], convention = 'EN') {
+  function parseStationsText(text, existingStations = [], convention = 'EN', options = {}) {
     const cleanText = String(text || '').replace(/^\uFEFF/, '');
     const rawLines = cleanText.split(/\r?\n/);
     const nonEmpty = rawLines
-      .map((line, idx) => ({ line: line.trim(), lineNo: idx + 1 }))
-      .filter((x) => x.line.length > 0);
+      .map((line, idx) => ({ line: line.replace(/\r$/, ''), lineNo: idx + 1 }))
+      .filter((x) => x.line.trim().length > 0);
+
+    const delimMode = normalizeDelimiterOption(options && options.delimiter);
 
     if (nonEmpty.length === 0) {
-      return { valid: false, error: '内容为空，请先选择 CSV 文件或粘贴表格数据。', records: [], errors: [] };
+      return {
+        valid: false,
+        error: '内容为空，请先选择 CSV/TXT 文件或粘贴表格数据。',
+        delimMode,
+        records: [],
+        errors: []
+      };
     }
 
-    const delim = detectDelimiter(nonEmpty.map((x) => x.line));
+    const delim = delimMode === 'auto' ? detectDelimiter(nonEmpty.map((x) => x.line)) : delimMode;
     const firstCells = splitDelimitedLine(nonEmpty[0].line, delim);
     let hasHeader = false;
     let colMap = { name: 0, e: convention === 'EN' ? 1 : 2, n: convention === 'EN' ? 2 : 1, z: 3, note: 4 };
@@ -289,9 +447,16 @@
 
     const records = Array.from(seen.values());
     if (records.length === 0) {
+      const hint =
+        delimMode !== 'auto'
+          ? `当前指定分隔符为「${delimiterDisplayName(delim)}」，未解析出有效站点。请尝试切换分隔符（Tab / 逗号 / 自动识别）或检查列顺序：站名, East(X), North(Y), Level(Z), 备注`
+          : '没有解析出任何有效站点，请检查分隔符（逗号或 Tab）及列顺序：站名, East(X), North(Y), Level(Z), 备注';
       return {
         valid: false,
-        error: '没有解析出任何有效站点，请检查列顺序是否为：站名, East(X), North(Y), Level(Z), 备注',
+        error: hint,
+        delim: delimiterDisplayName(delim),
+        delimCode: delim,
+        delimMode,
         records: [],
         errors
       };
@@ -307,7 +472,9 @@
     return {
       valid: true,
       hasHeader,
-      delim: delim === '\t' ? 'Tab' : delim,
+      delim: delimiterDisplayName(delim),
+      delimCode: delim,
+      delimMode,
       records,
       addCount,
       updateCount,
@@ -316,7 +483,7 @@
   }
 
   /**
-   * Read uploaded File with UTF-8 first and automatic GBK fallback for Windows Excel CSVs.
+   * Read uploaded File with UTF-8 first and automatic GBK fallback for Windows Excel CSVs/TXTs.
    */
   function readCsvFile(file) {
     return new Promise((resolve, reject) => {
@@ -325,7 +492,7 @@
         try {
           const buffer = reader.result;
           let text = new TextDecoder('utf-8', { fatal: false }).decode(buffer);
-          // If replacement chars appear, retry with GBK (common for Chinese Excel CSV)
+          // If replacement chars appear, retry with GBK (common for Chinese Excel CSV/TXT)
           if (text.includes('\uFFFD')) {
             try {
               text = new TextDecoder('gbk').decode(buffer);
@@ -361,25 +528,135 @@
     return str;
   }
 
-  function exportStationsCSV(stations, convention = 'EN', coordDecimals = 3) {
+  function exportStationsDelimited(stations, convention = 'EN', coordDecimals = 3, delim = ',') {
     const header = convention === 'EN'
       ? ['Station', 'X(Easting)', 'Y(Northing)', 'Z(Reduced Level)', 'Note']
       : ['Station', 'X(Northing)', 'Y(Easting)', 'Z(Reduced Level)', 'Note'];
-    const lines = [header.join(',')];
+    const escFn = delim === '\t'
+      ? (v) => String(v ?? '').replace(/[\t\r\n]+/g, ' ')
+      : csvEscape;
+    const lines = [header.join(delim)];
     for (const s of stations) {
       const x = convention === 'EN' ? s.e : s.n;
       const y = convention === 'EN' ? s.n : s.e;
       const z = (typeof s.z === 'number' && Number.isFinite(s.z)) ? s.z.toFixed(coordDecimals) : '';
       lines.push([
-        csvEscape(s.name),
+        escFn(s.name),
         Number(x).toFixed(coordDecimals),
         Number(y).toFixed(coordDecimals),
         z,
-        csvEscape(s.note || '')
+        escFn(s.note || '')
+      ].join(delim));
+    }
+    // Prepend UTF-8 BOM so Microsoft Excel / Notepad opens Chinese notes cleanly
+    return '\uFEFF' + lines.join('\r\n');
+  }
+
+  function exportStationsCSV(stations, convention = 'EN', coordDecimals = 3) {
+    return exportStationsDelimited(stations, convention, coordDecimals, ',');
+  }
+
+  function exportStationsTXT(stations, convention = 'EN', coordDecimals = 3) {
+    return exportStationsDelimited(stations, convention, coordDecimals, '\t');
+  }
+
+  function exportHistoryCSV(history, convention = 'EN', coordDecimals = 3) {
+    const isEN = convention === 'EN';
+    const header = [
+      'Time',
+      'Stn.A',
+      isEN ? 'A_X(East)' : 'A_X(North)',
+      isEN ? 'A_Y(North)' : 'A_Y(East)',
+      'A_Z(Level)',
+      'Stn.B',
+      isEN ? 'B_X(East)' : 'B_X(North)',
+      isEN ? 'B_Y(North)' : 'B_Y(East)',
+      'B_Z(Level)',
+      'HD(m)',
+      'BRG',
+      'HeightDiff'
+    ];
+    const lines = [header.join(',')];
+    for (const h of history || []) {
+      const a = h.a || {};
+      const b = h.b || {};
+      const ax = isEN ? a.e : a.n;
+      const ay = isEN ? a.n : a.e;
+      const bx = isEN ? b.e : b.n;
+      const by = isEN ? b.n : b.e;
+      lines.push([
+        csvEscape(h.time || ''),
+        csvEscape(h.labelA || ''),
+        Number.isFinite(ax) ? ax.toFixed(coordDecimals) : '',
+        Number.isFinite(ay) ? ay.toFixed(coordDecimals) : '',
+        Number.isFinite(a.z) ? a.z.toFixed(coordDecimals) : '',
+        csvEscape(h.labelB || ''),
+        Number.isFinite(bx) ? bx.toFixed(coordDecimals) : '',
+        Number.isFinite(by) ? by.toFixed(coordDecimals) : '',
+        Number.isFinite(b.z) ? b.z.toFixed(coordDecimals) : '',
+        csvEscape(h.hd || ''),
+        csvEscape(h.brg || ''),
+        csvEscape(h.dz || '')
       ].join(','));
     }
-    // Prepend UTF-8 BOM so Microsoft Excel opens Chinese notes cleanly
     return '\uFEFF' + lines.join('\r\n');
+  }
+
+  function exportBackupJSON(projectStore, settings, history) {
+    return JSON.stringify(
+      {
+        format: 'ksheet-backup-v1',
+        exportedAt: new Date().toISOString(),
+        projectStore,
+        settings,
+        history
+      },
+      null,
+      2
+    );
+  }
+
+  function parseBackupJSON(rawText) {
+    try {
+      const data = JSON.parse(String(rawText || '').replace(/^\uFEFF/, ''));
+      if (!data || data.format !== 'ksheet-backup-v1' || !data.projectStore || !Array.isArray(data.projectStore.projects)) {
+        return { valid: false, error: '备份文件格式不正确，请选择由 Ksheet 导出的 JSON 备份文件。' };
+      }
+      const projects = data.projectStore.projects
+        .filter((p) => p && p.id && p.name && Array.isArray(p.stations))
+        .map((p) => ({
+          id: String(p.id),
+          name: String(p.name),
+          stations: p.stations
+            .filter((s) => s && s.name && Number.isFinite(Number(s.e)) && Number.isFinite(Number(s.n)))
+            .map((s) => ({
+              name: String(s.name).trim(),
+              e: Number(s.e),
+              n: Number(s.n),
+              z: s.z !== null && s.z !== '' && Number.isFinite(Number(s.z)) ? Number(s.z) : null,
+              note: String(s.note || ''),
+              updatedAt: Number(s.updatedAt) || Date.now()
+            })),
+          updatedAt: Number(p.updatedAt) || Date.now()
+        }));
+      if (projects.length === 0) {
+        return { valid: false, error: '备份文件中未包含有效的工地项目数据。' };
+      }
+      const activeId = projects.some((p) => p.id === data.projectStore.activeId)
+        ? data.projectStore.activeId
+        : projects[0].id;
+      const totalStations = projects.reduce((sum, p) => sum + p.stations.length, 0);
+      return {
+        valid: true,
+        projectStore: { activeId, projects },
+        settings: data.settings && typeof data.settings === 'object' ? { ...DEFAULT_SETTINGS, ...data.settings } : null,
+        history: Array.isArray(data.history) ? data.history.slice(0, 60) : null,
+        projectCount: projects.length,
+        totalStations
+      };
+    } catch {
+      return { valid: false, error: 'JSON 解析失败，请检查文件是否损坏。' };
+    }
   }
 
   function triggerDownload(content, filename, mime = 'text/csv;charset=utf-8;') {
@@ -397,6 +674,13 @@
   global.StationStore = {
     DEFAULT_STATIONS,
     DEFAULT_SETTINGS,
+    loadProjectStore,
+    saveProjectStore,
+    getActiveProject,
+    createProject,
+    renameProject,
+    deleteProject,
+    switchProject,
     loadStations,
     saveStations,
     loadHistory,
@@ -408,7 +692,12 @@
     parseStationsText,
     readCsvFile,
     mergeStations,
+    exportStationsDelimited,
     exportStationsCSV,
+    exportStationsTXT,
+    exportHistoryCSV,
+    exportBackupJSON,
+    parseBackupJSON,
     triggerDownload
   };
 })(typeof window !== 'undefined' ? window : globalThis);

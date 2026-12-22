@@ -9,15 +9,21 @@
   const D = window.SurveyDiagram;
 
   let settings = S.loadSettings();
-  let stations = S.loadStations();
+  let projectStore = S.loadProjectStore();
+  let stations = S.getActiveProject(projectStore).stations;
   let history = S.loadHistory();
   let pendingImport = null;
+  let pendingImportRawText = '';
+  let importDelim = settings.importDelimiter || 'auto';
   let editingOriginalName = null;
   let areaPoints = [];
   let osAngleMode = 'packed';
+  let batchMode = 'ne2os';
+  let lastBatchCsv = '';
   let lastNeResult = null;
   let lastOsResult = null;
   let toastTimer = null;
+  let waitingSW = null;
 
   const $ = (id) => document.getElementById(id);
 
@@ -106,9 +112,42 @@
     setTimeout(() => (btn.textContent = origText), 1400);
   }
 
+  function syncDiagramOverlay() {
+    const enabled = settings.showNearbyStations !== false;
+    D.setOverlayStations(stations, enabled);
+    document.querySelectorAll('[data-toggle-nearby]').forEach((btn) => {
+      btn.classList.toggle('active', enabled);
+    });
+  }
+
+  function persistCurrentStations() {
+    const active = S.getActiveProject(projectStore);
+    if (active) {
+      active.stations = stations.map((s) => ({ ...s }));
+      active.updatedAt = Date.now();
+    }
+    S.saveProjectStore(projectStore);
+    syncDiagramOverlay();
+  }
+
+  function renderProjectSelect() {
+    const sel = $('projectSelect');
+    if (!sel) return;
+    sel.innerHTML = projectStore.projects
+      .map((p) => `<option value="${esc(p.id)}">${esc(p.name)} (${p.stations.length})</option>`)
+      .join('');
+    sel.value = projectStore.activeId;
+    const delBtn = $('deleteProjectBtn');
+    if (delBtn) delBtn.disabled = projectStore.projects.length <= 1;
+  }
+
   function updateStationBadge() {
+    const active = S.getActiveProject(projectStore);
+    const projName = active ? active.name : '默认工地';
     $('headerStnBadge').textContent = `STN ${stations.length}`;
-    $('stnCountLabel').textContent = `共 ${stations.length} 站`;
+    $('headerStnBadge').title = `当前工地：${projName}（共 ${stations.length} 站，点击管理）`;
+    $('stnCountLabel').textContent = `${projName} · 共 ${stations.length} 站`;
+    renderProjectSelect();
   }
 
   /* ==================== Navigation ==================== */
@@ -618,7 +657,7 @@
     if (idx >= 0) stations[idx] = rec;
     else stations.push(rec);
 
-    S.saveStations(stations);
+    persistCurrentStations();
     closeStationModal();
     renderStationList();
     // Refresh lookup badges in case an active point matches
@@ -629,13 +668,47 @@
     showToast(`已保存站点：${name}`);
   }
 
+  function syncImportDelimUI(delimValue) {
+    importDelim = delimValue || 'auto';
+    settings.importDelimiter = importDelim;
+    S.saveSettings(settings);
+    ['importDelimGroup', 'previewDelimGroup'].forEach((gid) => {
+      const grp = $(gid);
+      if (!grp) return;
+      grp.querySelectorAll('.seg-btn').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.delim === importDelim);
+      });
+    });
+  }
+
+  function parseAndPreviewRawText(rawText) {
+    pendingImportRawText = String(rawText ?? '');
+    const res = S.parseStationsText(pendingImportRawText, stations, settings.convention, {
+      delimiter: importDelim
+    });
+    showImportPreview(res);
+  }
+
   function showImportPreview(result) {
+    const confirmBtn = $('confirmImportBtn');
     if (!result.valid) {
-      showToast(result.error, 3500);
+      pendingImport = null;
+      $('importSummaryText').className = 'notice err';
+      $('importSummaryText').textContent = result.error;
+      $('importErrorsBox').innerHTML = result.errors && result.errors.length
+        ? `<div class="notice warn">${result.errors.slice(0, 6).map(esc).join('<br>')}${result.errors.length > 6 ? `<br>… 另有 ${result.errors.length - 6} 条提示` : ''}</div>`
+        : '';
+      $('importPreviewBody').innerHTML = '';
+      if (confirmBtn) confirmBtn.disabled = true;
+      $('importPreviewPanel').classList.remove('hidden');
+      showToast(result.error, 3200);
       return;
     }
+
     pendingImport = result;
+    if (confirmBtn) confirmBtn.disabled = false;
     const existingSet = new Set(stations.map((s) => String(s.name).trim()));
+    $('importSummaryText').className = 'notice info';
     $('importSummaryText').innerHTML = `解析成功（分隔符：<b>${esc(result.delim)}</b>，${result.hasHeader ? '已识别表头' : '无表头按列顺序'}）：共 <b>${result.records.length}</b> 站（新增 <b class="tag-new">${result.addCount}</b>，按站名更新 <b class="tag-upd">${result.updateCount}</b>）。`;
 
     $('importErrorsBox').innerHTML = result.errors.length
@@ -708,6 +781,192 @@
     }
     $('ang-sum').textContent = fmtAngle(a + b, true);
     $('ang-diff').textContent = fmtAngle(a - b, true);
+  }
+
+  function runBatchCalcUI() {
+    const raw = $('batchInputArea').value;
+    const out = $('batchResultBox');
+    const lines = raw
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0);
+    if (!lines.length) {
+      lastBatchCsv = '';
+      out.innerHTML = '<div class="notice warn">请先输入至少一行待计算数据</div>';
+      return;
+    }
+
+    const rowsHtml = [];
+    const csvRows = [];
+    let okCount = 0;
+
+    if (batchMode === 'ne2os') {
+      csvRows.push(['Stn.A', 'Stn.B', 'HD(m)', 'BRG', 'HeightDiff(mm)', 'Status'].join(','));
+      for (const line of lines) {
+        const parts = line.includes('\t') ? line.split('\t').map((s) => s.trim()) : line.split(/[,;]/).map((s) => s.trim());
+        const nameA = parts[0] || '';
+        const nameB = parts[1] || '';
+        const stA = S.findStation(stations, nameA);
+        const stB = S.findStation(stations, nameB);
+        if (!stA || !stB) {
+          const msg = !stA && !stB ? 'A/B 未在站库' : !stA ? `${nameA} 未找到` : `${nameB} 未找到`;
+          rowsHtml.push(`<tr><td>${esc(nameA)}</td><td>${esc(nameB)}</td><td colspan="3" style="color:var(--danger);">${esc(msg)}</td></tr>`);
+          csvRows.push([nameA, nameB, '', '', '', msg].join(','));
+          continue;
+        }
+        const r = M.calcNEtoOS(stA, stB);
+        const hdStr = fmtHD(r.hd);
+        const brgStr = r.samePoint ? '重合' : fmtAngle(r.bearingDeg, true);
+        const dzStr = r.hasZ ? `${M.formatHeightDiffMM(r.dZmm).text}` : '—';
+        okCount++;
+        rowsHtml.push(`<tr><td>${esc(stA.name)}</td><td>${esc(stB.name)}</td><td>${esc(hdStr)}</td><td>${esc(brgStr)}</td><td>${esc(dzStr)}</td></tr>`);
+        csvRows.push([stA.name, stB.name, hdStr, brgStr, r.hasZ ? Math.round(r.dZmm) : '', 'OK'].join(','));
+      }
+      lastBatchCsv = '\uFEFF' + csvRows.join('\r\n');
+      out.innerHTML = `
+        <div class="notice ok">已完成批量 NE→OS 计算：成功 <b>${okCount}</b> / ${lines.length} 行</div>
+        <div class="preview-table-wrap">
+          <table class="preview-table">
+            <thead><tr><th>Stn.A</th><th>Stn.B</th><th>HD(m)</th><th>BRG</th><th>ΔZ</th></tr></thead>
+            <tbody>${rowsHtml.join('')}</tbody>
+          </table>
+        </div>
+      `;
+    } else {
+      const isEN = settings.convention === 'EN';
+      const xLbl = isEN ? 'X(Easting)' : 'X(Northing)';
+      const yLbl = isEN ? 'Y(Northing)' : 'Y(Easting)';
+      csvRows.push(['Origin', 'BRG', 'HD(m)', xLbl, yLbl, 'Z(Level)', 'Status'].join(','));
+      for (const line of lines) {
+        const parts = line.includes('\t') ? line.split('\t').map((s) => s.trim()) : line.split(/[,;]/).map((s) => s.trim());
+        const nameA = parts[0] || '';
+        const brgRaw = parts[1] || '';
+        const hdVal = parseOptNum(parts[2]);
+        const dzVal = parts[3] !== undefined ? parseOptNum(parts[3]) : null;
+        const stA = S.findStation(stations, nameA);
+        const brgDeg = parseFlexAngle(brgRaw);
+        if (!stA || !Number.isFinite(brgDeg) || hdVal === null || !Number.isFinite(hdVal)) {
+          const msg = !stA ? `起点 ${nameA} 未找到` : '方位角或平距无效';
+          rowsHtml.push(`<tr><td>${esc(nameA)}</td><td>${esc(brgRaw)}</td><td>${esc(parts[2] || '')}</td><td colspan="3" style="color:var(--danger);">${esc(msg)}</td></tr>`);
+          csvRows.push([nameA, brgRaw, parts[2] || '', '', '', '', msg].join(','));
+          continue;
+        }
+        const r = M.calcOStoNE(stA, brgDeg, hdVal, Number.isFinite(dzVal) ? dzVal : null);
+        if (!r.valid) {
+          rowsHtml.push(`<tr><td>${esc(nameA)}</td><td colspan="5" style="color:var(--danger);">${esc(r.error)}</td></tr>`);
+          continue;
+        }
+        const xy = M.enToXY(r.target.e, r.target.n, settings.convention);
+        const zStr = r.target.z !== null ? fmtCoord(r.target.z) : '—';
+        okCount++;
+        rowsHtml.push(`<tr><td>${esc(stA.name)}</td><td>${esc(fmtAngle(r.bearingDeg, true))}</td><td>${esc(fmtHD(r.hd))}</td><td>${esc(fmtCoord(xy.x))}</td><td>${esc(fmtCoord(xy.y))}</td><td>${esc(zStr)}</td></tr>`);
+        csvRows.push([stA.name, fmtAngle(r.bearingDeg, true), fmtHD(r.hd), fmtCoord(xy.x), fmtCoord(xy.y), r.target.z !== null ? fmtCoord(r.target.z) : '', 'OK'].join(','));
+      }
+      lastBatchCsv = '\uFEFF' + csvRows.join('\r\n');
+      out.innerHTML = `
+        <div class="notice ok">已完成批量 OS→NE 计算：成功 <b>${okCount}</b> / ${lines.length} 行</div>
+        <div class="preview-table-wrap">
+          <table class="preview-table">
+            <thead><tr><th>起点</th><th>BRG</th><th>HD(m)</th><th>${esc(xLbl)}</th><th>${esc(yLbl)}</th><th>Z</th></tr></thead>
+            <tbody>${rowsHtml.join('')}</tbody>
+          </table>
+        </div>
+      `;
+    }
+  }
+
+  function calcArcUI() {
+    const out = $('arc-result');
+    const aName = $('arc-a').value.trim();
+    const bName = $('arc-b').value.trim();
+    const pName = $('arc-p').value.trim();
+    const a = S.findStation(stations, aName);
+    const b = S.findStation(stations, bName);
+    const p = S.findStation(stations, pName);
+    const missing = [];
+    if (!a) missing.push(aName || '起点A');
+    if (!b) missing.push(bName || '终点B');
+    if (!p) missing.push(pName || '测点P');
+    if (missing.length) {
+      out.innerHTML = `<div class="notice warn">未在当前站库中找到：${esc(missing.join('、'))}</div>`;
+      return;
+    }
+    const radius = parseOptNum($('arc-r').value);
+    const dir = $('arc-dir').value;
+    const r = M.calcArcOffset(a, b, radius, dir, p);
+    if (!r.valid) {
+      out.innerHTML = `<div class="notice err">${esc(r.error)}</div>`;
+      return;
+    }
+    const sideLabel = r.side === 'on' ? '（在弧上）' : r.side === 'right' ? '（偏右 →）' : '（← 偏左）';
+    const cXY = M.enToXY(r.center.e, r.center.n, settings.convention);
+    const fXY = M.enToXY(r.foot.e, r.foot.n, settings.convention);
+    const dzText = r.dZvsDesign !== null
+      ? `${M.formatHeightDiffMM(r.dZvsDesign * 1000).text} ${M.formatHeightDiffMM(r.dZvsDesign * 1000).arrow}`
+      : '—';
+    out.innerHTML = `
+      <div class="metric-sub-grid" style="grid-template-columns:repeat(2, 1fr); border-radius:9px; border:1px solid var(--border);">
+        <div class="metric-sub-item"><div class="k">弧长桩距 Chainage (m)</div><div class="v">${esc(fmtHD(r.chainage))}</div></div>
+        <div class="metric-sub-item"><div class="k">径向偏距 Offset (m)</div><div class="v">${r.offset >= 0 ? '+' : ''}${esc(fmtHD(r.offset))} ${sideLabel}</div></div>
+        <div class="metric-sub-item"><div class="k">总弧长 / 剩余弧长 (m)</div><div class="v">${esc(fmtHD(r.arcLen))} / ${esc(fmtHD(r.remainToB))}</div></div>
+        <div class="metric-sub-item"><div class="k">切线方位角 / 圆心角</div><div class="v">${esc(fmtAngle(r.tangentBearing, true))} / ${r.centralAngleDeg.toFixed(2)}°</div></div>
+        <div class="metric-sub-item"><div class="k">弧上垂足坐标 (X, Y)</div><div class="v">${esc(fmtCoord(fXY.x))}, ${esc(fmtCoord(fXY.y))}</div></div>
+        <div class="metric-sub-item"><div class="k">圆心坐标 / 设计高差</div><div class="v">${esc(fmtCoord(cXY.x))}, ${esc(fmtCoord(cXY.y))} · ${esc(dzText)}</div></div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-sm btn-primary" id="saveArcFootBtn">弧上垂足存入站库</button>
+        <button class="btn btn-sm" id="saveArcCenterBtn">圆心存入站库</button>
+      </div>
+    `;
+    $('saveArcFootBtn').addEventListener('click', () => openStationModal(null, 'ARC-F', { e: r.foot.e, n: r.foot.n, z: r.designZ }));
+    $('saveArcCenterBtn').addEventListener('click', () => openStationModal(null, 'ARC-O', { e: r.center.e, n: r.center.n, z: null }));
+  }
+
+  function calcResectionUI() {
+    const out = $('resection-result');
+    const aName = $('res-a').value.trim();
+    const bName = $('res-b').value.trim();
+    const a = S.findStation(stations, aName);
+    const b = S.findStation(stations, bName);
+    const missing = [];
+    if (!a) missing.push(aName || '已知点A');
+    if (!b) missing.push(bName || '已知点B');
+    if (missing.length) {
+      out.innerHTML = `<div class="notice warn">未在当前站库中找到：${esc(missing.join('、'))}</div>`;
+      return;
+    }
+    const dA = parseOptNum($('res-da').value);
+    const dB = parseOptNum($('res-db').value);
+    const r = M.calcResectionDist(a, b, dA, dB);
+    if (!r.valid) {
+      out.innerHTML = `<div class="notice err">${esc(r.error)}</div>`;
+      return;
+    }
+    const rXY = M.enToXY(r.right.point.e, r.right.point.n, settings.convention);
+    const lXY = M.enToXY(r.left.point.e, r.left.point.n, settings.convention);
+    const warnHtml = r.weakGeometry
+      ? `<div class="notice warn">交会角为 ${r.intersectionAngleDeg.toFixed(1)}°（建议 30°~150°），图形强度较弱，请核查现场条件。</div>`
+      : `<div class="notice ok">基线 A→B 长 ${esc(fmtHD(r.baseLen))} m · 交会角 ${r.intersectionAngleDeg.toFixed(1)}°（几何图形良好）</div>`;
+
+    out.innerHTML = `
+      ${warnHtml}
+      <div class="res-sol-grid">
+        <div class="res-sol-card">
+          <div class="res-sol-title">解 1：基线 A→B 右侧解</div>
+          <div class="res-sol-coords">X: ${esc(fmtCoord(rXY.x))}<br>Y: ${esc(fmtCoord(rXY.y))}</div>
+          <div class="res-sol-meta">P→A BRG: ${esc(fmtAngle(r.right.brgToA, true))}<br>P→B BRG: ${esc(fmtAngle(r.right.brgToB, true))}</div>
+          <button class="btn btn-sm btn-primary" style="margin-top:7px;" id="saveResRightBtn">存右侧解入站库</button>
+        </div>
+        <div class="res-sol-card">
+          <div class="res-sol-title">解 2：基线 A→B 左侧解</div>
+          <div class="res-sol-coords">X: ${esc(fmtCoord(lXY.x))}<br>Y: ${esc(fmtCoord(lXY.y))}</div>
+          <div class="res-sol-meta">P→A BRG: ${esc(fmtAngle(r.left.brgToA, true))}<br>P→B BRG: ${esc(fmtAngle(r.left.brgToB, true))}</div>
+          <button class="btn btn-sm btn-primary" style="margin-top:7px;" id="saveResLeftBtn">存左侧解入站库</button>
+        </div>
+      </div>
+    `;
+    $('saveResRightBtn').addEventListener('click', () => openStationModal(null, 'FS-R', r.right.point));
+    $('saveResLeftBtn').addEventListener('click', () => openStationModal(null, 'FS-L', r.left.point));
   }
 
   function renderArea() {
@@ -789,7 +1048,19 @@
   function init() {
     applyTheme();
     applyConventionLabels();
+    syncDiagramOverlay();
+    syncImportDelimUI(importDelim);
     updateStationBadge();
+
+    function refreshAllViewsAfterStationChange() {
+      syncDiagramOverlay();
+      renderStationList();
+      [neA, neB, osA, ofA, ofB, ofP].forEach((w) => w && w.refreshMatch());
+      calcNE2OS();
+      calcOS2NE();
+      calcOffset();
+      renderArea();
+    }
 
     // Navigation
     document.querySelectorAll('.nav-btn').forEach((btn) => {
@@ -909,6 +1180,13 @@
       showToast(`已载入 ${h.labelA} >> ${h.labelB}`);
     });
 
+    $('exportHistoryCsvBtn').addEventListener('click', () => {
+      if (!history.length) return showToast('暂无可导出的历史记录');
+      const csv = S.exportHistoryCSV(history, settings.convention, settings.coordDecimals);
+      S.triggerDownload(csv, `ksheet_history_${new Date().toISOString().slice(0, 10)}.csv`);
+      showToast(`已导出 ${history.length} 条计算记录`);
+    });
+
     $('clearHistoryBtn').addEventListener('click', () => {
       history = [];
       S.saveHistory(history);
@@ -942,7 +1220,69 @@
       }
     });
 
-    // Tab 4: Stations & CSV
+    // Tab 4: Multi-site Projects, Stations & CSV/TXT Import
+    $('projectSelect').addEventListener('change', (e) => {
+      const res = S.switchProject(projectStore, e.target.value);
+      if (!res.ok) return showToast(res.error);
+      projectStore = res.store;
+      stations = S.getActiveProject(projectStore).stations;
+      pendingImport = null;
+      pendingImportRawText = '';
+      $('importPreviewPanel').classList.add('hidden');
+      refreshAllViewsAfterStationChange();
+      showToast(`已切换工地：${S.getActiveProject(projectStore).name}`);
+    });
+
+    $('addProjectBtn').addEventListener('click', () => {
+      const name = prompt('请输入新工地/项目名称（例如：机场北段 / B区基坑）：');
+      if (name === null) return;
+      const res = S.createProject(projectStore, name, []);
+      if (!res.ok) return showToast(res.error);
+      projectStore = res.store;
+      stations = S.getActiveProject(projectStore).stations;
+      refreshAllViewsAfterStationChange();
+      showToast(`已新建并切换到：${res.project.name}`);
+    });
+
+    $('renameProjectBtn').addEventListener('click', () => {
+      const active = S.getActiveProject(projectStore);
+      if (!active) return;
+      const nextName = prompt('重命名当前工地项目：', active.name);
+      if (nextName === null) return;
+      const res = S.renameProject(projectStore, active.id, nextName);
+      if (!res.ok) return showToast(res.error);
+      projectStore = res.store;
+      updateStationBadge();
+      showToast(`已重命名为：${nextName.trim()}`);
+    });
+
+    $('deleteProjectBtn').addEventListener('click', () => {
+      const active = S.getActiveProject(projectStore);
+      if (!active) return;
+      if (projectStore.projects.length <= 1) return showToast('至少保留一个工地项目');
+      if (!confirm(`确定删除工地「${active.name}」（含 ${active.stations.length} 个站点）吗？建议先做 JSON 备份。`)) return;
+      const res = S.deleteProject(projectStore, active.id);
+      if (!res.ok) return showToast(res.error);
+      projectStore = res.store;
+      stations = S.getActiveProject(projectStore).stations;
+      refreshAllViewsAfterStationChange();
+      showToast(`已删除工地：${active.name}`);
+    });
+
+    // Delimiter selector (both main bar & live preview bar)
+    ['importDelimGroup', 'previewDelimGroup'].forEach((gid) => {
+      const grp = $(gid);
+      if (!grp) return;
+      grp.addEventListener('click', (e) => {
+        const btn = e.target.closest('.seg-btn[data-delim]');
+        if (!btn) return;
+        syncImportDelimUI(btn.dataset.delim);
+        if (!$('importPreviewPanel').classList.contains('hidden') && pendingImportRawText) {
+          parseAndPreviewRawText(pendingImportRawText);
+        }
+      });
+    });
+
     $('stnSearchInput').addEventListener('input', renderStationList);
     $('openAddStationBtn').addEventListener('click', () => openStationModal());
     $('closeStationModalBtn').addEventListener('click', closeStationModal);
@@ -961,8 +1301,8 @@
       } else if (btn.dataset.act === 'del') {
         if (!confirm(`确定删除站点「${name}」吗？`)) return;
         stations = stations.filter((s) => s.name !== name);
-        S.saveStations(stations);
-        renderStationList();
+        persistCurrentStations();
+        refreshAllViewsAfterStationChange();
         showToast(`已删除：${name}`);
       }
     });
@@ -973,10 +1313,9 @@
       if (!file) return;
       try {
         const text = await S.readCsvFile(file);
-        const res = S.parseStationsText(text, stations, settings.convention);
-        showImportPreview(res);
+        parseAndPreviewRawText(text);
       } catch (err) {
-        showToast(err.message || '读取 CSV 失败', 3000);
+        showToast(err.message || '读取文件失败', 3000);
       }
     });
 
@@ -985,12 +1324,12 @@
     });
     $('cancelPasteBtn').addEventListener('click', () => $('pasteImportPanel').classList.add('hidden'));
     $('parsePastedBtn').addEventListener('click', () => {
-      const res = S.parseStationsText($('pasteCsvArea').value, stations, settings.convention);
-      showImportPreview(res);
+      parseAndPreviewRawText($('pasteCsvArea').value);
     });
 
     $('cancelImportBtn').addEventListener('click', () => {
       pendingImport = null;
+      pendingImportRawText = '';
       $('importPreviewPanel').classList.add('hidden');
     });
 
@@ -998,30 +1337,82 @@
       if (!pendingImport) return;
       const mode = document.querySelector('input[name="importMode"]:checked').value;
       stations = S.mergeStations(stations, pendingImport.records, mode);
-      S.saveStations(stations);
+      persistCurrentStations();
       const count = pendingImport.records.length;
       pendingImport = null;
+      pendingImportRawText = '';
       $('importPreviewPanel').classList.add('hidden');
       $('pasteImportPanel').classList.add('hidden');
       $('pasteCsvArea').value = '';
-      renderStationList();
-      [neA, neB, osA, ofA, ofB, ofP].forEach((w) => w && w.refreshMatch());
-      calcNE2OS();
-      calcOS2NE();
-      calcOffset();
+      refreshAllViewsAfterStationChange();
       showToast(mode === 'replace' ? `已替换为 ${count} 个新站点` : `已导入/更新 ${count} 个站点`);
     });
 
     $('exportCsvBtn').addEventListener('click', () => {
+      const active = S.getActiveProject(projectStore);
       const csv = S.exportStationsCSV(stations, settings.convention, settings.coordDecimals);
-      S.triggerDownload(csv, `stations_backup_${new Date().toISOString().slice(0, 10)}.csv`);
-      showToast('已导出 CSV 备份');
+      const safeProj = (active ? active.name : 'stations').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+      S.triggerDownload(csv, `${safeProj}_${new Date().toISOString().slice(0, 10)}.csv`);
+      showToast('已导出 CSV（逗号分隔）');
+    });
+
+    $('exportTxtBtn').addEventListener('click', () => {
+      const active = S.getActiveProject(projectStore);
+      const txt = S.exportStationsTXT(stations, settings.convention, settings.coordDecimals);
+      const safeProj = (active ? active.name : 'stations').replace(/[^\w\u4e00-\u9fa5-]+/g, '_');
+      S.triggerDownload(txt, `${safeProj}_${new Date().toISOString().slice(0, 10)}.txt`, 'text/plain;charset=utf-8;');
+      showToast('已导出 TXT（Tab 分隔）');
     });
 
     $('downloadTemplateBtn').addEventListener('click', () => {
-      const tpl = S.exportStationsCSV(S.DEFAULT_STATIONS, settings.convention, settings.coordDecimals);
-      S.triggerDownload(tpl, 'stations_template.csv');
-      showToast('已下载 CSV 模板');
+      const isTab = importDelim === 'tab' || importDelim === '\t';
+      const tpl = isTab
+        ? S.exportStationsTXT(S.DEFAULT_STATIONS, settings.convention, settings.coordDecimals)
+        : S.exportStationsCSV(S.DEFAULT_STATIONS, settings.convention, settings.coordDecimals);
+      S.triggerDownload(
+        tpl,
+        isTab ? 'stations_template_tab.txt' : 'stations_template.csv',
+        isTab ? 'text/plain;charset=utf-8;' : 'text/csv;charset=utf-8;'
+      );
+      showToast(isTab ? '已下载 Tab 分隔 TXT 模板' : '已下载逗号分隔 CSV 模板');
+    });
+
+    $('exportBackupJsonBtn').addEventListener('click', () => {
+      persistCurrentStations();
+      const json = S.exportBackupJSON(projectStore, settings, history);
+      S.triggerDownload(json, `ksheet_full_backup_${new Date().toISOString().slice(0, 10)}.json`, 'application/json;charset=utf-8;');
+      showToast('已导出整库 JSON 备份');
+    });
+
+    $('importBackupJsonInput').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      e.target.value = '';
+      if (!file) return;
+      try {
+        const text = await S.readCsvFile(file);
+        const parsed = S.parseBackupJSON(text);
+        if (!parsed.valid) return showToast(parsed.error, 3500);
+        if (!confirm(`确认从备份恢复 ${parsed.projectCount} 个工地（共 ${parsed.totalStations} 个站点）吗？这将覆盖当前本地数据。`)) return;
+        projectStore = parsed.projectStore;
+        S.saveProjectStore(projectStore);
+        stations = S.getActiveProject(projectStore).stations;
+        if (parsed.settings) {
+          settings = { ...S.DEFAULT_SETTINGS, ...parsed.settings };
+          S.saveSettings(settings);
+          applyTheme();
+          applyConventionLabels();
+          syncImportDelimUI(settings.importDelimiter || 'auto');
+        }
+        if (parsed.history) {
+          history = parsed.history;
+          S.saveHistory(history);
+          renderHistory();
+        }
+        refreshAllViewsAfterStationChange();
+        showToast(`已恢复 ${parsed.projectCount} 个工地共 ${parsed.totalStations} 站`);
+      } catch (err) {
+        showToast(err.message || '读取备份失败', 3000);
+      }
     });
 
     // Tab 5: More tools
@@ -1041,6 +1432,33 @@
     $('ang-rad').addEventListener('input', updateAnglesFromRad);
     $('ang-op-a').addEventListener('input', updateAngleOps);
     $('ang-op-b').addEventListener('input', updateAngleOps);
+
+    // Batch calculator events
+    $('batchModeGroup').addEventListener('click', (e) => {
+      const btn = e.target.closest('.seg-btn[data-bmode]');
+      if (!btn) return;
+      batchMode = btn.dataset.bmode;
+      $('batchModeGroup').querySelectorAll('.seg-btn').forEach((b) => b.classList.toggle('active', b === btn));
+      if (batchMode === 'ne2os') {
+        $('batchInputHint').textContent = '每行输入：起点站名, 终点站名（逗号或 Tab 分隔）';
+        $('batchInputArea').value = '1.000, 2.000\n1.000, 3.000\n2.000, CP-01';
+      } else {
+        $('batchInputHint').textContent = '每行输入：起点站名, 方位角(DD.MMSS或DMS), 平距HD(m), [可选高差dZ(m)]';
+        $('batchInputArea').value = '1.000, 261.1638, 24.444, -0.500\n1.000, 90.0000, 15.000';
+      }
+      runBatchCalcUI();
+    });
+    $('runBatchCalcBtn').addEventListener('click', runBatchCalcUI);
+    $('exportBatchCsvBtn').addEventListener('click', () => {
+      if (!lastBatchCsv) runBatchCalcUI();
+      if (!lastBatchCsv) return showToast('暂无可导出的批量结果');
+      S.triggerDownload(lastBatchCsv, `ksheet_batch_${batchMode}_${new Date().toISOString().slice(0, 10)}.csv`);
+      showToast('已导出批量计算 CSV');
+    });
+
+    // Arc & Resection tools
+    $('calcArcBtn').addEventListener('click', calcArcUI);
+    $('calcResectionBtn').addEventListener('click', calcResectionUI);
 
     // Area tool
     const areaInput = $('area-add-name');
@@ -1092,11 +1510,7 @@
       settings.convention = e.target.value;
       S.saveSettings(settings);
       applyConventionLabels();
-      [neA, neB, osA, ofA, ofB, ofP].forEach((w) => w && w.refreshMatch());
-      calcNE2OS();
-      calcOS2NE();
-      calcOffset();
-      renderStationList();
+      refreshAllViewsAfterStationChange();
       showToast('已切换坐标轴习惯');
     });
     $('set-angle-fmt').addEventListener('change', (e) => {
@@ -1124,13 +1538,15 @@
     });
 
     $('resetDemoStationsBtn').addEventListener('click', () => {
-      if (!confirm('确认恢复为示例站库吗？（不会影响你已导出的 CSV 文件）')) return;
+      if (!confirm('确认将当前工地恢复为示例站库吗？（不会影响其他工地或已导出文件）')) return;
       stations = S.DEFAULT_STATIONS.map((s) => ({ ...s }));
-      S.saveStations(stations);
+      persistCurrentStations();
       renderStationList();
       neA.setStation('1.000');
       neB.setStation('2.000');
       calcNE2OS();
+      calcOS2NE();
+      calcOffset();
       showToast('已恢复示例站库');
     });
 
@@ -1144,6 +1560,7 @@
     updateAngleOps();
     renderArea();
     calcGradeUI();
+    runBatchCalcUI();
 
     // Redraw diagrams on resize/orientation change
     window.addEventListener('resize', () => {
@@ -1153,7 +1570,19 @@
       renderArea();
     });
 
-    // Diagram Zoom / Reset toolbar controls
+    // Diagram Zoom / Reset / Nearby Control Points Overlay toolbar controls
+    document.querySelectorAll('[data-toggle-nearby]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        settings.showNearbyStations = settings.showNearbyStations === false ? true : false;
+        S.saveSettings(settings);
+        syncDiagramOverlay();
+        calcNE2OS();
+        calcOS2NE();
+        calcOffset();
+        renderArea();
+        showToast(settings.showNearbyStations ? '已开启图纸站库控制点叠加' : '已隐藏图纸站库控制点');
+      });
+    });
     document.querySelectorAll('[data-zoom-canvas]').forEach((btn) => {
       btn.addEventListener('click', () => {
         D.zoomBy($(btn.dataset.zoomCanvas), Number(btn.dataset.zoom) || 1.2);
@@ -1163,12 +1592,48 @@
       btn.addEventListener('click', () => D.resetView($(btn.dataset.resetCanvas)));
     });
 
-    // Safe Service Worker registration (only on HTTPS or localhost)
+    // Safe Service Worker registration + smooth update banner
+    const swBanner = $('swUpdateBanner');
+    const swApplyBtn = $('swApplyUpdateBtn');
+    if (swApplyBtn) {
+      swApplyBtn.addEventListener('click', () => {
+        if (waitingSW) {
+          waitingSW.postMessage({ type: 'SKIP_WAITING' });
+        } else {
+          location.reload();
+        }
+      });
+    }
+
     if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost' || location.hostname === '127.0.0.1')) {
+      let refreshing = false;
+      navigator.serviceWorker.addEventListener('controllerchange', () => {
+        if (refreshing) return;
+        refreshing = true;
+        location.reload();
+      });
+
+      const showUpdatePrompt = (worker) => {
+        waitingSW = worker;
+        if (swBanner) swBanner.classList.remove('hidden');
+      };
+
       navigator.serviceWorker
         .register('./sw.js')
-        .then(() => {
+        .then((reg) => {
           $('sysStatusText').textContent = 'OFFLINE';
+          if (reg.waiting && navigator.serviceWorker.controller) {
+            showUpdatePrompt(reg.waiting);
+          }
+          reg.addEventListener('updatefound', () => {
+            const newWorker = reg.installing;
+            if (!newWorker) return;
+            newWorker.addEventListener('statechange', () => {
+              if (newWorker.state === 'installed' && navigator.serviceWorker.controller) {
+                showUpdatePrompt(newWorker);
+              }
+            });
+          });
         })
         .catch(() => {});
     }
