@@ -1,0 +1,9 @@
+{
+  "install": "for f in js/*.js sw.js; do node --check \"$f\"; done && python3 -c \"import json; json.load(open('manifest.webmanifest'))\"",
+  "terminals": [
+    {
+      "name": "Dev Server",
+      "command": "python3 -m http.server 8000 --bind 127.0.0.1"
+    }
+  ]
+}
