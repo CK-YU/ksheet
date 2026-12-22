@@ -1,5 +1,5 @@
 {
-  "install": "for f in js/*.js sw.js; do node --check \"$f\"; done && python3 -c \"import json; json.load(open('manifest.webmanifest'))\"",
+  "install": "for f in js/*.js sw.js tests/*.test.js; do node --check \"$f\"; done && python3 -c \"import json; json.load(open('manifest.webmanifest'))\" && node --test tests/*.test.js",
   "terminals": [
     {
       "name": "Dev Server",
