@@ -1,0 +1,725 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f2744" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Ksheet测量" />
+  <title>Ksheet 测量计算工具箱</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand">
+      <img src="./icons/icon.svg" alt="Ksheet Logo" />
+      <div>
+        <div class="brand-title">
+          <span>Ksheet 测量工具箱</span>
+          <span class="brand-ver">PRO v1.1</span>
+        </div>
+        <div class="brand-sub" id="convBadgeSub">X(Easting) · Y(Northing) · Z(Reduced Level)</div>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span class="sys-dot-pill" id="sysStatusPill" title="运行状态"><span class="sys-dot"></span><span id="sysStatusText">LOCAL</span></span>
+      <button class="badge-pill" id="headerStnBadge" title="点击管理站库">STN 0</button>
+      <button class="icon-btn" id="themeToggleBtn" title="切换深色科技/浅色工程模式" aria-label="切换主题">☀</button>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- ==================== TAB 1: NE -> OS (Inverse Bearing) ==================== -->
+    <section class="tab-panel active" id="tab-ne2os">
+      <div class="split-layout">
+        <div class="split-left">
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">
+                <span class="ksheet-tag">Ksheet_01: NE→OS</span>
+                <span>坐标反算</span>
+              </div>
+              <div style="display:flex; gap:5px;">
+                <button class="btn btn-sm" id="swapABBtn" title="互换 A 和 B">⇅ 互换</button>
+                <button class="btn btn-sm" id="clearABBtn">清空</button>
+              </div>
+            </div>
+
+            <!-- Station A -->
+            <div class="stn-block">
+              <div class="stn-row-top">
+                <span class="stn-label">Stn.A</span>
+                <div class="lookup-wrap">
+                  <input class="stn-input" id="ne-a-name" type="text" placeholder="输入站名(Input Station Name)" autocomplete="off" />
+                  <div class="ac-list" id="ac-ne-a"></div>
+                </div>
+                <span class="stn-status empty" id="ne-a-status"></span>
+              </div>
+              <div class="coord-grid">
+                <div class="coord-field">
+                  <label data-axis="x">X(Easting)</label>
+                  <input class="coord-input" tabindex="-1" id="ne-a-x" type="text" inputmode="decimal" placeholder="东坐标" />
+                </div>
+                <div class="coord-field">
+                  <label data-axis="y">Y(Northing)</label>
+                  <input class="coord-input" tabindex="-1" id="ne-a-y" type="text" inputmode="decimal" placeholder="北坐标" />
+                </div>
+                <div class="coord-field coord-field-z">
+                  <label>Z(Reduced Level)</label>
+                  <input class="coord-input" tabindex="-1" id="ne-a-z" type="text" inputmode="decimal" placeholder="可选高程" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Station B -->
+            <div class="stn-block">
+              <div class="stn-row-top">
+                <span class="stn-label">Stn.B</span>
+                <div class="lookup-wrap">
+                  <input class="stn-input" id="ne-b-name" type="text" placeholder="输入站名(Input Station Name)" autocomplete="off" />
+                  <div class="ac-list" id="ac-ne-b"></div>
+                </div>
+                <span class="stn-status empty" id="ne-b-status"></span>
+              </div>
+              <div class="coord-grid">
+                <div class="coord-field">
+                  <label data-axis="x">X(Easting)</label>
+                  <input class="coord-input" tabindex="-1" id="ne-b-x" type="text" inputmode="decimal" placeholder="东坐标" />
+                </div>
+                <div class="coord-field">
+                  <label data-axis="y">Y(Northing)</label>
+                  <input class="coord-input" tabindex="-1" id="ne-b-y" type="text" inputmode="decimal" placeholder="北坐标" />
+                </div>
+                <div class="coord-field coord-field-z">
+                  <label>Z(Reduced Level)</label>
+                  <input class="coord-input" tabindex="-1" id="ne-b-z" type="text" inputmode="decimal" placeholder="可选高程" />
+                </div>
+              </div>
+            </div>
+
+            <!-- Result Panel -->
+            <div class="ksheet-result" id="ne-result-box">
+              <div class="ksheet-result-head" id="ne-res-title">Stn.A &gt;&gt; Stn.B</div>
+              <div class="ksheet-main-metrics">
+                <div class="metric-hero-row row-hd">
+                  <span class="metric-hero-label">&gt;&gt;HD(m)</span>
+                  <span class="metric-hero-val" id="ne-res-hd">—</span>
+                </div>
+                <div class="metric-hero-row row-brg">
+                  <span class="metric-hero-label">&gt;&gt;BRG(DD.MMSS)</span>
+                  <div class="metric-hero-right">
+                    <span class="quad-badge hidden" id="ne-res-quad">—</span>
+                    <span class="metric-hero-val brg-val" id="ne-res-brg">—</span>
+                  </div>
+                </div>
+                <div class="metric-hero-row row-dz">
+                  <span class="metric-hero-label">Height DiFF</span>
+                  <span class="metric-hero-val" id="ne-res-dz">—</span>
+                </div>
+              </div>
+              <div class="metric-sub-grid">
+                <div class="metric-sub-item">
+                  <div class="k">反方位角 (B→A)</div>
+                  <div class="v" id="ne-res-back">—</div>
+                </div>
+                <div class="metric-sub-item">
+                  <div class="k">十进制度 (0.00001°)</div>
+                  <div class="v" id="ne-res-deg">—</div>
+                </div>
+                <div class="metric-sub-item">
+                  <div class="k">斜距 SD (m)</div>
+                  <div class="v" id="ne-res-sd">—</div>
+                </div>
+                <div class="metric-sub-item">
+                  <div class="k" data-delta="x">ΔX (Easting)</div>
+                  <div class="v" id="ne-res-dx">—</div>
+                </div>
+                <div class="metric-sub-item">
+                  <div class="k" data-delta="y">ΔY (Northing)</div>
+                  <div class="v" id="ne-res-dy">—</div>
+                </div>
+                <div class="metric-sub-item">
+                  <div class="k">坡度 (% / 1:N)</div>
+                  <div class="v" id="ne-res-grade">—</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm btn-grow" id="neSaveHistoryBtn">保存记录</button>
+              <button class="btn btn-sm btn-grow" id="neCopyBtn">复制结果</button>
+              <button class="btn btn-sm" id="neSavePtBtn" title="将手输坐标存入站库">存入站库</button>
+            </div>
+            <div id="ne-msg"></div>
+          </div>
+
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">最近计算记录</div>
+              <button class="btn btn-sm btn-danger" id="clearHistoryBtn">清空</button>
+            </div>
+            <div id="history-list"></div>
+          </div>
+        </div>
+
+        <div class="split-right">
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">方位示意图（上北下南）</div>
+              <div class="diag-toolbar">
+                <button class="diag-tool-btn" data-zoom-canvas="ne-canvas" data-zoom="1.25" title="放大">＋</button>
+                <button class="diag-tool-btn" data-zoom-canvas="ne-canvas" data-zoom="0.8" title="缩小">－</button>
+                <button class="diag-tool-btn" data-reset-canvas="ne-canvas" title="重置视图 (也可双击画布)">Fit</button>
+              </div>
+            </div>
+            <canvas class="diagram-canvas" id="ne-canvas"></canvas>
+            <div class="diagram-summary" id="ne-diag-summary"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 2: OS -> NE (Forward / Setting-out) ==================== -->
+    <section class="tab-panel" id="tab-os2ne">
+      <div class="split-layout">
+        <div class="split-left">
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">
+                <span class="ksheet-tag">Ksheet_02: OS→NE</span>
+                <span>坐标正算（放样）</span>
+              </div>
+            </div>
+
+            <div class="stn-block">
+              <div class="stn-row-top">
+                <span class="stn-label">起点</span>
+                <div class="lookup-wrap">
+                  <input class="stn-input" id="os-a-name" type="text" placeholder="输入站名(Input Station Name)" autocomplete="off" />
+                  <div class="ac-list" id="ac-os-a"></div>
+                </div>
+                <span class="stn-status empty" id="os-a-status"></span>
+              </div>
+              <div class="coord-grid">
+                <div class="coord-field">
+                  <label data-axis="x">X(Easting)</label>
+                  <input class="coord-input" tabindex="-1" id="os-a-x" type="text" inputmode="decimal" placeholder="东坐标" />
+                </div>
+                <div class="coord-field">
+                  <label data-axis="y">Y(Northing)</label>
+                  <input class="coord-input" tabindex="-1" id="os-a-y" type="text" inputmode="decimal" placeholder="北坐标" />
+                </div>
+                <div class="coord-field coord-field-z">
+                  <label>Z(Reduced Level)</label>
+                  <input class="coord-input" tabindex="-1" id="os-a-z" type="text" inputmode="decimal" placeholder="可选高程" />
+                </div>
+              </div>
+            </div>
+
+            <div class="field-group">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px; gap:6px; flex-wrap:wrap;">
+                <label style="margin:0;">方位角 BRG</label>
+                <div class="seg-toggle" id="os-angle-mode">
+                  <button class="seg-btn active" data-mode="packed">DD.MMSS</button>
+                  <button class="seg-btn" data-mode="dms">DMS</button>
+                  <button class="seg-btn" data-mode="deg">十进制度</button>
+                </div>
+              </div>
+              <input class="text-input mono" id="os-brg" type="text" value="261.1638" placeholder="例如：131.5345 或 261.1638" />
+            </div>
+
+            <div class="row-2">
+              <div class="field-group">
+                <label>水平距离 HD(m)</label>
+                <input class="text-input mono" id="os-hd" type="text" inputmode="decimal" value="24.444" placeholder="例如 24.444" />
+              </div>
+              <div class="field-group">
+                <label>高差 ΔZ (m，可选)</label>
+                <input class="text-input mono" id="os-dz" type="text" inputmode="decimal" value="-0.500" placeholder="例如 -0.500" />
+              </div>
+            </div>
+
+            <div class="ksheet-result" style="margin-top:6px;">
+              <div class="ksheet-result-head">目标点坐标结果</div>
+              <div class="metric-sub-grid" style="grid-template-columns: repeat(3, 1fr); border-top:none;">
+                <div class="metric-sub-item">
+                  <div class="k" data-axis="x">X(Easting)</div>
+                  <div class="v" id="os-res-x">—</div>
+                </div>
+                <div class="metric-sub-item">
+                  <div class="k" data-axis="y">Y(Northing)</div>
+                  <div class="v" id="os-res-y">—</div>
+                </div>
+                <div class="metric-sub-item">
+                  <div class="k">Z(Reduced Level)</div>
+                  <div class="v" id="os-res-z">—</div>
+                </div>
+              </div>
+              <div class="metric-sub-grid" style="grid-template-columns: repeat(2, 1fr);">
+                <div class="metric-sub-item">
+                  <div class="k" data-delta="x">ΔX (Easting)</div>
+                  <div class="v" id="os-res-dx">—</div>
+                </div>
+                <div class="metric-sub-item">
+                  <div class="k" data-delta="y">ΔY (Northing)</div>
+                  <div class="v" id="os-res-dy">—</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="btn-row">
+              <button class="btn btn-primary btn-sm btn-grow" id="osSaveTargetBtn">将目标点存入站库</button>
+              <button class="btn btn-sm" id="osCopyBtn">复制坐标</button>
+            </div>
+            <div id="os-msg"></div>
+          </div>
+        </div>
+
+        <div class="split-right">
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">放样示意图（上北下南）</div>
+              <div class="diag-toolbar">
+                <button class="diag-tool-btn" data-zoom-canvas="os-canvas" data-zoom="1.25">＋</button>
+                <button class="diag-tool-btn" data-zoom-canvas="os-canvas" data-zoom="0.8">－</button>
+                <button class="diag-tool-btn" data-reset-canvas="os-canvas">Fit</button>
+              </div>
+            </div>
+            <canvas class="diagram-canvas" id="os-canvas"></canvas>
+            <div class="diagram-summary" id="os-diag-summary"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 3: Line Chainage / Offset ==================== -->
+    <section class="tab-panel" id="tab-offset">
+      <div class="split-layout">
+        <div class="split-left">
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">
+                <span class="ksheet-tag">Ksheet_03: Offset</span>
+                <span>桩距 / 左右偏距</span>
+              </div>
+            </div>
+
+            <div class="stn-block">
+              <div class="stn-row-top">
+                <span class="stn-label">起点A</span>
+                <div class="lookup-wrap">
+                  <input class="stn-input" id="of-a-name" type="text" placeholder="输入站名(Input Station Name)" autocomplete="off" />
+                  <div class="ac-list" id="ac-of-a"></div>
+                </div>
+                <span class="stn-status empty" id="of-a-status"></span>
+              </div>
+              <div class="coord-grid">
+                <div class="coord-field"><label data-axis="x">X(Easting)</label><input class="coord-input" tabindex="-1" id="of-a-x" type="text" inputmode="decimal" /></div>
+                <div class="coord-field"><label data-axis="y">Y(Northing)</label><input class="coord-input" tabindex="-1" id="of-a-y" type="text" inputmode="decimal" /></div>
+                <div class="coord-field coord-field-z"><label>Z(Reduced Level)</label><input class="coord-input" tabindex="-1" id="of-a-z" type="text" inputmode="decimal" /></div>
+              </div>
+            </div>
+
+            <div class="stn-block">
+              <div class="stn-row-top">
+                <span class="stn-label">终点B</span>
+                <div class="lookup-wrap">
+                  <input class="stn-input" id="of-b-name" type="text" placeholder="输入站名(Input Station Name)" autocomplete="off" />
+                  <div class="ac-list" id="ac-of-b"></div>
+                </div>
+                <span class="stn-status empty" id="of-b-status"></span>
+              </div>
+              <div class="coord-grid">
+                <div class="coord-field"><label data-axis="x">X(Easting)</label><input class="coord-input" tabindex="-1" id="of-b-x" type="text" inputmode="decimal" /></div>
+                <div class="coord-field"><label data-axis="y">Y(Northing)</label><input class="coord-input" tabindex="-1" id="of-b-y" type="text" inputmode="decimal" /></div>
+                <div class="coord-field coord-field-z"><label>Z(Reduced Level)</label><input class="coord-input" tabindex="-1" id="of-b-z" type="text" inputmode="decimal" /></div>
+              </div>
+            </div>
+
+            <div class="stn-block">
+              <div class="stn-row-top">
+                <span class="stn-label">测点P</span>
+                <div class="lookup-wrap">
+                  <input class="stn-input" id="of-p-name" type="text" placeholder="输入站名(Input Station Name)" autocomplete="off" />
+                  <div class="ac-list" id="ac-of-p"></div>
+                </div>
+                <span class="stn-status empty" id="of-p-status"></span>
+              </div>
+              <div class="coord-grid">
+                <div class="coord-field"><label data-axis="x">X(Easting)</label><input class="coord-input" tabindex="-1" id="of-p-x" type="text" inputmode="decimal" /></div>
+                <div class="coord-field"><label data-axis="y">Y(Northing)</label><input class="coord-input" tabindex="-1" id="of-p-y" type="text" inputmode="decimal" /></div>
+                <div class="coord-field coord-field-z"><label>Z(Reduced Level)</label><input class="coord-input" tabindex="-1" id="of-p-z" type="text" inputmode="decimal" /></div>
+              </div>
+            </div>
+
+            <div class="ksheet-result">
+              <div class="ksheet-result-head">A → B 基线投影（左负 - / 右正 +）</div>
+              <div class="ksheet-main-metrics">
+                <div class="metric-hero-row">
+                  <span class="metric-hero-label">桩距 Chainage (m)</span>
+                  <span class="metric-hero-val flat" id="of-res-ch">—</span>
+                </div>
+                <div class="metric-hero-row">
+                  <span class="metric-hero-label">偏距 Offset (m)</span>
+                  <span class="metric-hero-val" id="of-res-off">—</span>
+                </div>
+              </div>
+              <div class="metric-sub-grid">
+                <div class="metric-sub-item"><div class="k">基线总长 (m)</div><div class="v" id="of-res-len">—</div></div>
+                <div class="metric-sub-item"><div class="k">距终点 B (m)</div><div class="v" id="of-res-rem">—</div></div>
+                <div class="metric-sub-item"><div class="k">实测 vs 设计高差</div><div class="v" id="of-res-dz">—</div></div>
+                <div class="metric-sub-item"><div class="k" data-axis="x">X(Easting)</div><div class="v" id="of-res-fx">—</div></div>
+                <div class="metric-sub-item"><div class="k" data-axis="y">Y(Northing)</div><div class="v" id="of-res-fy">—</div></div>
+                <div class="metric-sub-item"><div class="k">BRG(DD.MMSS)</div><div class="v" id="of-res-brg">—</div></div>
+              </div>
+            </div>
+            <div id="of-msg"></div>
+          </div>
+        </div>
+
+        <div class="split-right">
+          <div class="card">
+            <div class="card-title-row">
+              <div class="card-title">偏距示意图（上北下南）</div>
+              <div class="diag-toolbar">
+                <button class="diag-tool-btn" data-zoom-canvas="of-canvas" data-zoom="1.25">＋</button>
+                <button class="diag-tool-btn" data-zoom-canvas="of-canvas" data-zoom="0.8">－</button>
+                <button class="diag-tool-btn" data-reset-canvas="of-canvas">Fit</button>
+              </div>
+            </div>
+            <canvas class="diagram-canvas" id="of-canvas"></canvas>
+            <div class="diagram-summary" id="of-diag-summary"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 4: Station Library & CSV Import ==================== -->
+    <section class="tab-panel" id="tab-stations">
+      <div class="card">
+        <div class="card-title-row">
+          <div class="card-title">已知站库管理（Excel VLOOKUP 数据源）</div>
+          <span style="font-size:12px; color:var(--text-muted);" id="stnCountLabel">共 0 站</span>
+        </div>
+
+        <div class="btn-row" style="margin-top:0;">
+          <label class="btn btn-primary btn-grow" style="cursor:pointer;">
+            📂 导入 CSV
+            <input type="file" id="csvFileInput" accept=".csv,.txt,.tsv" class="hidden" />
+          </label>
+          <button class="btn btn-accent btn-grow" id="togglePasteImportBtn">📋 Excel 粘贴</button>
+          <button class="btn" id="openAddStationBtn">＋ 新增</button>
+        </div>
+        <div class="btn-row">
+          <button class="btn btn-sm btn-grow" id="exportCsvBtn">导出 CSV 备份</button>
+          <button class="btn btn-sm btn-grow" id="downloadTemplateBtn">下载 CSV 模板</button>
+        </div>
+
+        <!-- Paste from Excel Panel -->
+        <div id="pasteImportPanel" class="hidden" style="margin-top:12px; padding-top:10px; border-top:1px solid var(--border);">
+          <div class="field-group">
+            <label>直接从 Excel 复制多行粘贴到这里（支持逗号或 Tab 分隔，可带表头）</label>
+            <textarea class="textarea-input mono" id="pasteCsvArea" placeholder="Station	X(Easting)	Y(Northing)	Z(Reduced Level)	Note
+1.000	843167.058	832276.672	8.360	A点
+2.000	843142.897	832272.965	7.860	B点"></textarea>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-sm" id="parsePastedBtn">解析并预览</button>
+            <button class="btn btn-sm" id="cancelPasteBtn">取消</button>
+          </div>
+        </div>
+
+        <!-- Import Preview Panel -->
+        <div id="importPreviewPanel" class="hidden" style="margin-top:12px; padding-top:10px; border-top:1.5px solid var(--accent);">
+          <div class="notice info" id="importSummaryText"></div>
+          <div id="importErrorsBox"></div>
+          <div class="preview-table-wrap">
+            <table class="preview-table">
+              <thead>
+                <tr>
+                  <th>动作</th>
+                  <th>站名</th>
+                  <th data-axis="x">X(Easting)</th>
+                  <th data-axis="y">Y(Northing)</th>
+                  <th>Z(Reduced Level)</th>
+                  <th>备注</th>
+                </tr>
+              </thead>
+              <tbody id="importPreviewBody"></tbody>
+            </table>
+          </div>
+          <div class="row-2" style="margin-top:10px;">
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="radio" name="importMode" value="merge" checked />
+              合并更新（按站名覆盖）
+            </label>
+            <label style="display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer;">
+              <input type="radio" name="importMode" value="replace" />
+              全部替换（清空旧站库）
+            </label>
+          </div>
+          <div class="btn-row">
+            <button class="btn btn-primary btn-grow" id="confirmImportBtn">确认导入更新</button>
+            <button class="btn" id="cancelImportBtn">取消</button>
+          </div>
+        </div>
+
+        <div class="field-group" style="margin-top:12px; margin-bottom:0;">
+          <input class="text-input" id="stnSearchInput" type="search" placeholder="搜索站名或备注..." />
+        </div>
+
+        <div class="stn-list" id="stationListContainer"></div>
+      </div>
+    </section>
+
+    <!-- ==================== TAB 5: More Tools & Settings ==================== -->
+    <section class="tab-panel" id="tab-more">
+      <div class="pill-nav" id="morePillNav">
+        <button class="active" data-target="more-angle">角度转换</button>
+        <button data-target="more-area">多边形面积</button>
+        <button data-target="more-inter">两线交点</button>
+        <button data-target="more-grade">坡度高程</button>
+        <button data-target="more-settings">设置</button>
+      </div>
+
+      <!-- Angle Tool -->
+      <div class="card more-section active" id="more-angle">
+        <div class="card-title" style="margin-bottom:10px;">角度转换与加减（DDD.MMSS ↔ DMS ↔ 十进制度 ↔ 弧度）</div>
+        <div class="row-2">
+          <div class="field-group">
+            <label>简写 DDD.MMSS（如 131.5345）</label>
+            <input class="text-input mono" id="ang-packed" inputmode="decimal" value="131.5345" />
+          </div>
+          <div class="field-group">
+            <label>度分秒 DMS（如 131°53′45″）</label>
+            <input class="text-input mono" id="ang-dms" value="131°53′45″" />
+          </div>
+        </div>
+        <div class="row-2">
+          <div class="field-group">
+            <label>十进制度 DEG (0.00001°)</label>
+            <input class="text-input mono" id="ang-deg" inputmode="decimal" />
+          </div>
+          <div class="field-group">
+            <label>弧度 RAD</label>
+            <input class="text-input mono" id="ang-rad" inputmode="decimal" />
+          </div>
+        </div>
+        <hr style="border:none; border-top:1px solid var(--border); margin:10px 0;" />
+        <div class="card-title" style="font-size:13.5px; margin-bottom:7px;">方位角 / 水平角加减（支持 DDD.MMSS 或 DMS）</div>
+        <div class="row-2">
+          <div class="field-group">
+            <label>角 1</label>
+            <input class="text-input mono" id="ang-op-a" value="131.5345" />
+          </div>
+          <div class="field-group">
+            <label>角 2</label>
+            <input class="text-input mono" id="ang-op-b" value="90.0000" />
+          </div>
+        </div>
+        <div class="metric-sub-grid" style="grid-template-columns:1fr 1fr; border-radius:9px; border:1px solid var(--border);">
+          <div class="metric-sub-item"><div class="k">角1 + 角2（归一化）</div><div class="v" id="ang-sum">—</div></div>
+          <div class="metric-sub-item"><div class="k">角1 - 角2（归一化）</div><div class="v" id="ang-diff">—</div></div>
+        </div>
+      </div>
+
+      <!-- Area Tool -->
+      <div class="more-section" id="more-area">
+        <div class="split-layout">
+          <div class="split-left">
+            <div class="card">
+              <div class="card-title-row">
+                <div class="card-title">多边形面积与周长（坐标法）</div>
+                <button class="btn btn-sm btn-danger" id="areaClearBtn">清空</button>
+              </div>
+              <div style="display:flex; gap:7px; margin-bottom:8px;">
+                <div class="lookup-wrap">
+                  <input class="stn-input" id="area-add-name" type="text" placeholder="输入站名(Input Station Name)" autocomplete="off" />
+                  <div class="ac-list" id="ac-area-add"></div>
+                </div>
+                <button class="btn btn-primary btn-sm" id="areaAddBtn">添加</button>
+              </div>
+              <div id="area-pt-list"></div>
+              <div class="metric-sub-grid" style="grid-template-columns:repeat(2, 1fr); border-radius:9px; border:1px solid var(--border); margin-top:8px;">
+                <div class="metric-sub-item"><div class="k">面积 (m²)</div><div class="v" id="area-sqm">—</div></div>
+                <div class="metric-sub-item"><div class="k">面积 (ft²)</div><div class="v" id="area-sqft">—</div></div>
+                <div class="metric-sub-item"><div class="k">公顷 (ha) / 亩</div><div class="v" id="area-ha">—</div></div>
+                <div class="metric-sub-item"><div class="k">周长 (m)</div><div class="v" id="area-perim">—</div></div>
+              </div>
+            </div>
+          </div>
+          <div class="split-right">
+            <div class="card">
+              <div class="card-title-row">
+                <div class="card-title">多边形示意图</div>
+                <div class="diag-toolbar">
+                  <button class="diag-tool-btn" data-zoom-canvas="area-canvas" data-zoom="1.25">＋</button>
+                  <button class="diag-tool-btn" data-zoom-canvas="area-canvas" data-zoom="0.8">－</button>
+                  <button class="diag-tool-btn" data-reset-canvas="area-canvas">Fit</button>
+                </div>
+              </div>
+              <canvas class="diagram-canvas" id="area-canvas"></canvas>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Two-Line Intersection -->
+      <div class="card more-section" id="more-inter">
+        <div class="card-title" style="margin-bottom:8px;">两直线交点计算（Line AB × Line CD）</div>
+        <p style="font-size:12px; color:var(--text-muted); margin:0 0 8px;">输入站库中的 4 个站名，自动匹配坐标并求交点。</p>
+        <div class="row-2">
+          <div class="field-group"><label>直线1 起点 A</label><input class="text-input mono" id="int-a" placeholder="如 1.000" /></div>
+          <div class="field-group"><label>直线1 终点 B</label><input class="text-input mono" id="int-b" placeholder="如 2.000" /></div>
+          <div class="field-group"><label>直线2 起点 C</label><input class="text-input mono" id="int-c" placeholder="如 3.000" /></div>
+          <div class="field-group"><label>直线2 终点 D</label><input class="text-input mono" id="int-d" placeholder="如 CP-01" /></div>
+        </div>
+        <button class="btn btn-primary" id="calcInterBtn" style="width:100%;">计算交点</button>
+        <div id="inter-result" style="margin-top:10px;"></div>
+      </div>
+
+      <!-- Grade / Level Interpolation -->
+      <div class="card more-section" id="more-grade">
+        <div class="card-title" style="margin-bottom:8px;">高程 / 坡度插值计算</div>
+        <div class="row-2">
+          <div class="field-group"><label>A 点高程 Z_A (m)</label><input class="text-input mono" id="grd-za" inputmode="decimal" value="8.360" /></div>
+          <div class="field-group"><label>B 点高程 Z_B (m)</label><input class="text-input mono" id="grd-zb" inputmode="decimal" value="7.860" /></div>
+          <div class="field-group"><label>A 到 B 平距 (m)</label><input class="text-input mono" id="grd-dist" inputmode="decimal" value="24.444" /></div>
+          <div class="field-group"><label>待求点距 A 距离 (m)</label><input class="text-input mono" id="grd-target" inputmode="decimal" value="10.000" /></div>
+        </div>
+        <div class="metric-sub-grid" style="grid-template-columns:repeat(2, 1fr); border-radius:9px; border:1px solid var(--border);">
+          <div class="metric-sub-item"><div class="k">总高差 (mm)</div><div class="v" id="grd-dz">—</div></div>
+          <div class="metric-sub-item"><div class="k">坡度 (%)</div><div class="v" id="grd-pct">—</div></div>
+          <div class="metric-sub-item"><div class="k">坡比 (1:N)</div><div class="v" id="grd-ratio">—</div></div>
+          <div class="metric-sub-item"><div class="k">待求点设计高程</div><div class="v" id="grd-zt">—</div></div>
+        </div>
+      </div>
+
+      <!-- Settings -->
+      <div class="card more-section" id="more-settings">
+        <div class="card-title" style="margin-bottom:10px;">偏好设置</div>
+        <div class="row-2">
+          <div class="field-group">
+            <label>坐标轴习惯</label>
+            <select class="select-input" id="set-convention">
+              <option value="EN">X(Easting), Y(Northing) — 默认（HK / Excel 习惯）</option>
+              <option value="NE">X(Northing), Y(Easting) — 国内 CGCS2000 习惯</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label>角度显示格式</label>
+            <select class="select-input" id="set-angle-fmt">
+              <option value="packed">DD.MMSS — 如 131.5345（默认）</option>
+              <option value="dms">度分秒 DMS — 如 131°53′45″</option>
+            </select>
+          </div>
+        </div>
+        <div class="row-3">
+          <div class="field-group">
+            <label>坐标小数位</label>
+            <select class="select-input" id="set-coord-dec">
+              <option value="2">2 位</option>
+              <option value="3" selected>3 位</option>
+              <option value="4">4 位</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label>平距小数位</label>
+            <select class="select-input" id="set-hd-dec">
+              <option value="2">2 位</option>
+              <option value="3" selected>3 位</option>
+              <option value="4">4 位</option>
+            </select>
+          </div>
+          <div class="field-group">
+            <label>秒小数位</label>
+            <select class="select-input" id="set-sec-dec">
+              <option value="0" selected>0 位（到整秒）</option>
+              <option value="1">1 位（到 0.1″）</option>
+              <option value="2">2 位</option>
+            </select>
+          </div>
+        </div>
+        <div class="notice info">
+          数据完全保存在你手机/电脑浏览器本地，不上传任何服务器，断网也能正常使用。换设备前记得在「站库」里点击「导出 CSV 备份」。
+        </div>
+        <div class="btn-row" style="margin-top:12px;">
+          <button class="btn btn-danger btn-sm" id="resetDemoStationsBtn">恢复示例站库（含 1.000 / 2.000）</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Bottom Navigation -->
+  <nav class="bottom-nav" aria-label="主导航">
+    <button class="nav-btn active" data-tab="ne2os">
+      <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>
+      <span>NE→OS</span>
+    </button>
+    <button class="nav-btn" data-tab="os2ne">
+      <svg viewBox="0 0 24 24"><path d="M5 19L19 5"/><path d="M10 5h9v9"/></svg>
+      <span>OS→NE</span>
+    </button>
+    <button class="nav-btn" data-tab="offset">
+      <svg viewBox="0 0 24 24"><path d="M4 18L20 6"/><path d="M12 12l4 5"/><circle cx="16" cy="17" r="2"/></svg>
+      <span>桩距偏距</span>
+    </button>
+    <button class="nav-btn" data-tab="stations">
+      <svg viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.66 3.58 3 8 3s8-1.34 8-3V5"/><path d="M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg>
+      <span>站库/CSV</span>
+    </button>
+    <button class="nav-btn" data-tab="more">
+      <svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>
+      <span>更多</span>
+    </button>
+  </nav>
+
+  <!-- Station Add/Edit Modal -->
+  <div class="modal-backdrop" id="stationModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 id="stationModalTitle">新增已知站</h3>
+        <button class="btn btn-sm" id="closeStationModalBtn">关闭</button>
+      </div>
+      <div class="field-group">
+        <label>站名 Station</label>
+        <input class="text-input mono" id="mod-stn-name" placeholder="输入站名(Input Station Name)" />
+      </div>
+      <div class="row-2">
+        <div class="field-group">
+          <label data-axis="x">X(Easting)</label>
+          <input class="text-input mono" id="mod-stn-x" inputmode="decimal" placeholder="例如 843167.058" />
+        </div>
+        <div class="field-group">
+          <label data-axis="y">Y(Northing)</label>
+          <input class="text-input mono" id="mod-stn-y" inputmode="decimal" placeholder="例如 832276.672" />
+        </div>
+      </div>
+      <div class="row-2">
+        <div class="field-group">
+          <label>Z(Reduced Level)</label>
+          <input class="text-input mono" id="mod-stn-z" inputmode="decimal" placeholder="例如 8.360" />
+        </div>
+        <div class="field-group">
+          <label>备注（可选）</label>
+          <input class="text-input" id="mod-stn-note" placeholder="控制点/转点说明" />
+        </div>
+      </div>
+      <div class="btn-row">
+        <button class="btn btn-primary btn-grow" id="saveStationModalBtn">保存</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script src="./js/math.js"></script>
+  <script src="./js/stations.js"></script>
+  <script src="./js/diagram.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
